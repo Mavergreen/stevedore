@@ -30,12 +30,13 @@ jobs:
   #       never publishes; a dispatch on main publishes when no release carries this declared state, or always
   #       with repackage; repackage-on-ingredient-bump.yml and reconcile.yml are the dispatches that follow
   #       an ingredient bump
-  ver:
+  version-check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       version: ${{ steps.ver.outputs.ver }}
       publish: ${{ steps.ver.outputs.publish }}
+      mode: ${{ steps.ver.outputs.mode }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false }
@@ -43,14 +44,15 @@ jobs:
       - name: Version (YYYYMMDD.N) + publish decision
         id: ver
         env:
-          REPACKAGE: ${{ inputs.repackage }}
+          LOCAL_RELEASE: ${{ inputs.repackage }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          ver="$(sh "$SHIPYARD_SCRIPTS/self-upstream-version.sh")"
+          mode="$(sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
+          ver="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product stevedore --mode "$mode")"
           pub=no
           if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            if [ "$REPACKAGE" = true ]; then
+            if [ "$mode" = local ]; then
               pub=yes
             else
               digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
@@ -59,11 +61,13 @@ jobs:
               if [ "$answer" = PUBLISH ]; then pub=yes; fi
             fi
           fi
-          { echo "ver=$ver"; echo "publish=$pub"; } >> "$GITHUB_OUTPUT"
-          echo "version=$ver publish=$pub"
+          sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product stevedore --version "$ver" --sha "$GITHUB_SHA" \
+            --mode "$mode" --publishing "$pub"
+          { echo "ver=$ver"; echo "publish=$pub"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
+          echo "version=$ver publish=$pub mode=$mode"
 
   build-linux:
-    needs: ver
+    needs: version-check
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -74,9 +78,9 @@ jobs:
         run: echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
       - name: The suites read payloads with cpio
         run: command -v cpio || { sudo apt-get update -qq && sudo apt-get install -y -qq cpio; }
-      - name: Pin the version the ver job resolved
+      - name: Pin the version version-check resolved
         env:
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
         run: printf '%s\n' "$VER" > VERSION
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
@@ -92,7 +96,7 @@ jobs:
           done
       - name: The Linux stevedore carries this version
         env:
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
         run: |
           got="$("$STEVEDORE_LINUX/stevedore" --version)"
           [ "$got" = "stevedore $VER" ] || { echo "::error::the Linux stevedore says '$got', not 'stevedore $VER'"; exit 1; }
@@ -100,7 +104,7 @@ jobs:
       #       opt/mavergreen/stevedore/ alone, owned by root, its mtimes HEAD's commit time, gzipped by stevedore
       - name: Package the Linux tarball
         env:
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
         run: |
           set -eu
           s="$RUNNER_TEMP/tar-stage"
@@ -149,7 +153,7 @@ jobs:
   #       here on its branch push, so its pull_request run skips this job and on-target; a fork's PR and a
   #       Renovate PR, whose branch push release.yml does not build, run them
   package:
-    needs: [ver, build-linux]
+    needs: [version-check, build-linux]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')
     runs-on: macos-26
     timeout-minutes: 45
@@ -159,9 +163,9 @@ jobs:
       - uses: Mavergreen/shipyard/.github/actions/install@v1
       - name: Build out of tree
         run: echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
-      - name: Pin the version the ver job resolved
+      - name: Pin the version version-check resolved
         env:
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
         run: printf '%s\n' "$VER" > VERSION
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
@@ -214,7 +218,7 @@ jobs:
         with: { name: dist-linux, path: dist }
       - name: The pkg installs here, and its arm64 slice runs
         env:
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
         run: |
           set -eu
           sudo installer -pkg "dist/stevedore-$VER.pkg" -target /
@@ -231,7 +235,7 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/check-ingredient-pins.sh"
       - name: Release notes
         env:
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           sh "$SHIPYARD_SCRIPTS/release-notes.sh" --tag "$VER" --version "$VER" \
@@ -242,11 +246,11 @@ jobs:
           digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
           sh "$SHIPYARD_SCRIPTS/release-state-record.sh" --notes-file dist/RELEASE_NOTES.md --digest "$digest"
       - name: Sign the pkg and write its feed
-        if: needs.ver.outputs.publish == 'yes'
+        if: needs.version-check.outputs.publish == 'yes'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
         run: |
           set -eu
           printenv SPARKLE_PRIVATE_KEY | grep -q . || { echo "::error::SPARKLE_PRIVATE_KEY is not visible to this repo"; exit 1; }
@@ -255,21 +259,21 @@ jobs:
             --channel-title "stevedore for Mavericks" --version "$VER" --pkg-url "$base/stevedore-$VER.pkg" \
             --notes-file dist/RELEASE_NOTES.md --pkg "dist/stevedore-$VER.pkg" --min-os 10.9.5
       - name: Unsigned stand-in feed (never published)
-        if: needs.ver.outputs.publish != 'yes'
+        if: needs.version-check.outputs.publish != 'yes'
         env:
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
         run: sh "$SHIPYARD_SCRIPTS/stand-in-feeds.sh" dist "$VER"
       - name: Artifact conformance
         env:
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
         run: |
           set -eu
           facts="$(sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" dist "$VER")"
           printf '%s\n' "$facts" | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh"
       - name: The feed is an upgrade
-        if: needs.ver.outputs.publish == 'yes'
+        if: needs.version-check.outputs.publish == 'yes'
         env:
-          VER: ${{ needs.ver.outputs.version }}
+          VER: ${{ needs.version-check.outputs.version }}
         run: |
           sh "$SHIPYARD_SCRIPTS/assert_appcast_upgradeable.sh" --appcast dist/stevedore.xml \
             --version "$VER" --tag-glob '[0-9]*.[0-9]*'
@@ -289,7 +293,7 @@ jobs:
   # spec: shipyard SKILL.md "Acceptance on real 10.9" (check 29) -- this run's own pkg, installed on Mac OS X 10.9,
   #       and every suite run against the stevedore it installed
   on-target:
-    needs: [ver, build-linux, package]
+    needs: [version-check, build-linux, package]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -311,7 +315,7 @@ jobs:
       - name: Install the pkg on Mac OS X 10.9 and run every suite against the stevedore it installed
         uses: Mavergreen/mavericks-vm@v1
         env:
-          STEVEDORE_VERSION_UNDER_TEST: ${{ needs.ver.outputs.version }}
+          STEVEDORE_VERSION_UNDER_TEST: ${{ needs.version-check.outputs.version }}
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           envs: STEVEDORE_VERSION_UNDER_TEST
@@ -343,16 +347,20 @@ jobs:
   # spec: shipyard SKILL.md "Sparkle updater" -- no log of a signing run, and no file about to be released,
   #       carries a piece of the key; a build that fails after signing left logs too
   scan:
-    needs: [ver, package]
-    if: always() && needs.ver.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
+    needs: [version-check, package]
+    if: always() && needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     permissions: { actions: read, contents: read }
     uses: Mavergreen/shipyard/.github/workflows/scan-for-key.yml@v1
     with: { artifact: stevedore }
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
   publish:
-    needs: [ver, package, on-target, scan]
-    if: needs.ver.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
+    needs: [version-check, package, on-target, scan]
+    if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
-    with: { version: "${{ needs.ver.outputs.version }}", artifact: stevedore }
+    with:
+      version: "${{ needs.version-check.outputs.version }}"
+      product: stevedore
+      release-mode: "${{ needs.version-check.outputs.mode }}"
+      artifact: stevedore

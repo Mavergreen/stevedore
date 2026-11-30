@@ -21,7 +21,7 @@ BIN="$1"; APP="${2%/}"
 [ -f "$BIN" ] && [ -x "$BIN" ] || { echo "package-pkg: no executable at $BIN" >&2; exit 1; }
 [ "$(basename "$APP")" = stevedore-updater.app ] && [ -x "$APP/Contents/MacOS/stevedore-updater" ] \
   || { echo "package-pkg: $APP is not a stevedore-updater.app" >&2; exit 1; }
-[ -f VERSION ] || { echo "package-pkg: no VERSION file; the release workflow's ver job writes it" >&2; exit 1; }
+[ -f VERSION ] || { echo "package-pkg: no VERSION file; the release workflow writes it from version-check's version" >&2; exit 1; }
 VER="$(sed -n 1p VERSION | tr -d ' \t')"
 [ -n "$VER" ] || { echo "package-pkg: VERSION is empty" >&2; exit 1; }
 PACKAGER="${STEVEDORE_PACKAGER:-$(sh "$SELF/fetch-stevedore.sh")/bin/stevedore}"

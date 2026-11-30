@@ -10,7 +10,7 @@ SELF="$(cd "$(dirname "$0")" && pwd)"
 STEVEDORE_ROOT="$(dirname "$SELF")"
 . "$SELF/lib.sh"
 . "$SELF/msc.sh"
-[ -s "$STEVEDORE_ROOT/VERSION" ] || { echo "build-updater: no VERSION file; the release workflow's ver job writes it" >&2; exit 1; }
+[ -s "$STEVEDORE_ROOT/VERSION" ] || { echo "build-updater: no VERSION file; the release workflow writes it from version-check's version" >&2; exit 1; }
 SC="$(command -v shipyard-cmake || echo /usr/local/mavergreen/bin/shipyard-cmake)"
 TC="$(dirname "$SHIPYARD_SCRIPTS")/MavericksToolchain.cmake"
 W="$(stevedore_build_root)/$(basename "$STEVEDORE_ROOT")-updater"

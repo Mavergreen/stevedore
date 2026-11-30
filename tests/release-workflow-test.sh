@@ -48,20 +48,20 @@ shape() {
       && job "$1" "$_j" | grep -qxF "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')" \
       || { echo "the $_j job does not skip a same-repo PR's second run while running a fork's and Renovate's"; return 1; }
   done
-  job "$1" ver > "$T/ver"
+  job "$1" version-check > "$T/ver"
   [ "$(grep -c 'pub=yes' "$T/ver")" = 2 ] \
     && grep -qxF '          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then' "$T/ver" \
     && [ "$(awk '/pub=no/ { n = NR } /pub=yes/ { y = NR } END { print (n && y > n) }' "$T/ver")" = 1 ] \
-    || { echo "the ver job can publish from something other than a dispatch on main"; return 1; }
+    || { echo "version-check can publish from something other than a dispatch on main"; return 1; }
   job "$1" publish > "$T/publish"
-  grep -qx '    needs: \[ver, package, on-target, scan\]' "$T/publish" \
+  grep -qx '    needs: \[version-check, package, on-target, scan\]' "$T/publish" \
     || { echo "publish does not wait for the package, on-target and key-scan jobs"; return 1; }
   job "$1" scan > "$T/scan"
   grep -qx '    uses: Mavergreen/shipyard/.github/workflows/scan-for-key.yml@v1' "$T/scan" \
-    && grep -qxF "    if: always() && needs.ver.outputs.publish == 'yes' && github.ref == 'refs/heads/main'" "$T/scan" \
+    && grep -qxF "    if: always() && needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'" "$T/scan" \
     || { echo "the key scan is not shipyard's, run whenever a publishing run signed"; return 1; }
-  grep -qxF "    if: needs.ver.outputs.publish == 'yes' && github.ref == 'refs/heads/main'" "$T/publish" \
-    || { echo "publish does not ask for the ver job's yes on main"; return 1; }
+  grep -qxF "    if: needs.version-check.outputs.publish == 'yes' && github.ref == 'refs/heads/main'" "$T/publish" \
+    || { echo "publish does not ask for version-check's yes on main"; return 1; }
   grep -qx '    uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1' "$T/publish" \
     || { echo "publish is not shipyard's publish-release.yml"; return 1; }
   job "$1" on-target > "$T/on-target"
@@ -149,9 +149,9 @@ mutant "Renovate PRs left unpackaged" "does not skip a same-repo PR" W "s/ || st
 mutant "a push to main that publishes" "other than a dispatch on main" W 's/ && \[ "$GITHUB_EVENT_NAME" = workflow_dispatch \]//'
 mutant "a dispatch on any ref" "other than a dispatch on main" W 's/\[ "$GITHUB_REF" = refs\/heads\/main \] && //'
 mutant "a publish decided before the guard" "other than a dispatch on main" W 's/^          pub=no$/          pub=yes/'
-mutant "a publish without the 10.9 job" "does not wait" W 's/^    needs: \[ver, package, on-target, scan\]$/    needs: [ver, package, scan]/'
-mutant "a publish without the key scan" "does not wait" W 's/^    needs: \[ver, package, on-target, scan\]$/    needs: [ver, package, on-target]/'
-mutant "a scan skipped after a failed signing run" "the key scan is not" W "s/^    if: always() \&\& needs.ver/    if: needs.ver/"
+mutant "a publish without the 10.9 job" "does not wait" W 's/^    needs: \[version-check, package, on-target, scan\]$/    needs: [version-check, package, scan]/'
+mutant "a publish without the key scan" "does not wait" W 's/^    needs: \[version-check, package, on-target, scan\]$/    needs: [version-check, package, on-target]/'
+mutant "a scan skipped after a failed signing run" "the key scan is not" W "s/^    if: always() \&\& needs.version-check/    if: needs.version-check/"
 mutant "a pkg without the updater" "does not build the updater" W 's/"$RUNNER_TEMP\/stevedore" "$STEVEDORE_UPDATER"/"$RUNNER_TEMP\/stevedore"/'
 mutant "an unsigned release" "does not build the updater" W '/sign_and_appcast.sh" --product stevedore/d'
 mutant "a publish off main" "yes on main" W "/^  publish:\$/,\$s/ \&\& github.ref == 'refs\/heads\/main'//"

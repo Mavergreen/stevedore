@@ -24,6 +24,10 @@ stevedore builds only zlib's deflate, inflate and checksum sources, with zlib's 
 functions are left out. Deflate runs at level 9, window 15, memLevel 8, the default strategy. The gzip member
 is written by stevedore itself: MTIME 0, XFL 2, OS 3, no file name.
 
+## Versioning
+
+- self-upstream-date
+
 ## Declared state
 
 - upstream: UPSTREAM_VERSION
