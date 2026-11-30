@@ -37,7 +37,6 @@ fi
 if [ "$target" = darwin ]; then
   set -- "$@" -DCMAKE_TOOLCHAIN_FILE="$SHIPYARD_SCRIPTS/../MavericksToolchain.cmake" -DCMAKE_OSX_ARCHITECTURES="$arch"
   if [ "$host" = Linux ] && [ -n "$CL" ]; then
-    "$CL/bin/setup-sdk" "$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")" >&2
     set -- "$@" -DCMAKE_INSTALL_NAME_TOOL="$CL/bin/llvm-install-name-tool" -DCMAKE_STRIP="$CL/bin/llvm-strip"
   fi
   # platform: clang22-cross's clang.cfg is x86_64 10.9's: its --target, its sysroot and librecaulk.a
