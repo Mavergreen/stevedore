@@ -2,8 +2,7 @@
 # platform: host-agnostic
 #   usage: sh build/fetch-clang22.sh
 #          Prints the prefix of the clang22 release components/clang22/version names, for this host and
-#          ARCH. On Linux: that release's linux-x86_64 archive, verified against components/clang22/sha256
-#          (build/pin-clang22.sh writes it) and unpacked once into the build root. On a Mac building x86_64: the installed
+#          ARCH. On Linux: shipyard's fetch_clang22.sh, with the SDKs its clang.cfg names wired. On a Mac building x86_64: the installed
 #          /usr/local/mavergreen/clang22 (CLANG22_INSTALLED moves it) when its manifest names that release;
 #          otherwise, and for arm64, that release's clang22-cross pkg, fetched once into the build root.
 set -eu
@@ -20,12 +19,7 @@ has_tools() {
 case "$(uname -s)" in
   Linux)
     [ "$(stevedore_arch)" = x86_64 ] || { echo "fetch-clang22: clang22 publishes a Linux archive for x86_64 hosts only, not $(stevedore_arch)" >&2; exit 2; }
-    sha=""
-    [ ! -f "$STEVEDORE_ROOT/components/clang22/sha256" ] || sha="$(tr -d ' \t\n' < "$STEVEDORE_ROOT/components/clang22/sha256")"
-    case "$sha" in ''|*[!0-9a-f]*) echo "fetch-clang22: components/clang22/sha256 holds no SHA-256 for clang22 $V's Linux archive -- write it with sh build/pin-clang22.sh" >&2; exit 1 ;; esac
-    [ "${#sha}" -eq 64 ] || { echo "fetch-clang22: components/clang22/sha256 holds no SHA-256 for clang22 $V's Linux archive -- write it with sh build/pin-clang22.sh" >&2; exit 1; }
-    d="$W/linux"
-    sh "$SHIPYARD_SCRIPTS/fetch_product_tar.sh" clang22 "$V" "$sha" "$d" >/dev/null ;;
+    d="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$STEVEDORE_ROOT/components/clang22")" ;;
   Darwin)
     inst="${CLANG22_INSTALLED:-/usr/local/mavergreen/clang22}"
     if [ "$(stevedore_arch)" = x86_64 ] && has_tools "$inst" \
