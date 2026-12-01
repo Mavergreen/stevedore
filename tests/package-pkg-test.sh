@@ -143,6 +143,8 @@ mkdir -p "$T/xf/stevedore.pkg/Payload"
 [ "$("$T/xf/stevedore.pkg/Payload/usr/local/mavergreen/stevedore/bin/stevedore" --version)" = "stevedore 20990102.1" ] \
   || fail "the payload does not hold the binary"
 [ -d "$T/xf/stevedore.pkg/Payload/Library/Application Support/Mavergreen/stevedore-updater.app" ] || fail "the payload does not hold the updater"
+[ "$("$SD" plist get "$T/xf/stevedore.pkg/Payload/usr/local/mavergreen/stevedore/mavergreen.plist" :slim-host:0)" = bin/stevedore ] \
+  || fail "the manifest does not declare the host executable for slimming"
 [ -f "$T/x/stevedore.pkg/Scripts/postinstall" ] || fail "the component carries no postinstall"
 cp "$out" "$T/first.pkg"
 sleep 2

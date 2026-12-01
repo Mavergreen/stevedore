@@ -50,7 +50,7 @@ cp "$BIN" "$P/bin/stevedore"
 chmod 755 "$P/bin/stevedore"
 
 sh "$SHIPYARD_SCRIPTS/stage_product.sh" --stage "$WORK/root" --product stevedore \
-  --name "stevedore for Mavericks" --version "$VER" --updater-app "$APP" --scripts-out "$WORK/scripts" >&2
+  --name "stevedore for Mavericks" --version "$VER" --updater-app "$APP" --slim-host bin/stevedore --scripts-out "$WORK/scripts" >&2
 MT="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
 case "$MT" in ''|*[!0-9]*) echo "package-pkg: the pkg time '$MT' is not an epoch" >&2; exit 1 ;; esac
 if [ -f "$SHIPYARD_SCRIPTS/../MavericksShipyardConfigVersion.cmake" ]; then
