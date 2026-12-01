@@ -1,9 +1,9 @@
 #!/bin/sh
 # platform: host-agnostic
-# usage: sh tests/compiler-pin-test.sh
+# usage: sh tests/linux/compiler-pin-test.sh
 # spec: INGREDIENTS.md -- a compiler bump must refuse a missing or stale committed Linux archive digest.
 set -eu
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/compiler-pin.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/repo/build" "$T/repo/components/clang22" "$T/releases/Mavergreen/clang-22/releases/download/1.2.3"

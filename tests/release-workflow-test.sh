@@ -101,6 +101,10 @@ shape() {
   grep -qF 'opt/mavergreen/stevedore/bin/stevedore > "$RUNNER_TEMP/want"' "$T/linux" \
     && grep -qF 'python3 "$SHIPYARD_SCRIPTS/product-tar.py" "$STEVEDORE_TARBALL" stevedore' "$T/linux" \
     || { echo "the Linux tarball is not checked to be opt/mavergreen/stevedore/ alone and readable by shipyard"; return 1; }
+  for _host_job in "$1 build-linux" "$4 linux"; do
+    job ${_host_job% *} ${_host_job#* } | grep -qF 'sh tests/linux/compiler-pin-test.sh' \
+      || { echo "the Linux jobs do not run the compiler archive regression"; return 1; }
+  done
   _run="$(awk 'function ind(l) { match(l, /^ */); return RLENGTH }
     r && (/^ *$/ || ind($0) > ri) { if (index($0, "${{")) print NR ": " $0; next }
     { r = 0 }
@@ -167,6 +171,7 @@ mutant "a thin pkg" "does not merge both slices" W 's/MAVERICKS_ALLOW_ARCHS: x86
 mutant "an on-target guest with shipyard's scripts alone" "the on-target job does not give the 10.9 guest" W 's|cp -R "$(dirname "$SHIPYARD_SCRIPTS")" .shipyard$|cp -R "$SHIPYARD_SCRIPTS" .shipyard|'
 mutant "a vm-test guest with shipyard's scripts alone" "the vm-test job does not give the 10.9 guest" C 's|cp -R "$(dirname "$SHIPYARD_SCRIPTS")" .shipyard$|cp -R "$SHIPYARD_SCRIPTS" .shipyard-scripts|'
 mutant "a vm-test guest pointed at the old scripts copy" "the vm-test job does not give the 10.9 guest" C 's|SHIPYARD_SCRIPTS="$PWD/.shipyard/scripts"|SHIPYARD_SCRIPTS="$PWD/.shipyard-scripts"|'
+mutant "a Linux build without compiler pin coverage" "do not run the compiler archive regression" W '/sh tests\/linux\/compiler-pin-test.sh/d'
 mutant "an unchecked tarball" "is not checked" W '/python3 "$SHIPYARD_SCRIPTS\/product-tar.py"/d'
 mutant "\${{ }} in a run: block" 'a run: block holds' W 's/^          set -eu$/          echo "${{ github.event.head_commit.message }}"/'
 mutant "an undeclared macOS job" "no macos-runner:<workflow>:on-target deviation" W '/^  on-target:$/,/^  publish:$/s/runs-on: ubuntu-latest/runs-on: macos-26/'

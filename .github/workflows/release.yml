@@ -103,6 +103,8 @@ jobs:
         run: printf '%s\n' "$VER" > VERSION
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
+      - name: Verify the Linux compiler archive pin and selected tree
+        run: sh tests/linux/compiler-pin-test.sh
       - name: Build Linux and both Darwin slices with the shared pinned clang22/SDK installer
         run: |
           set -eu

@@ -28,6 +28,8 @@ jobs:
         run: command -v cpio || { sudo apt-get update -qq && sudo apt-get install -y -qq cpio; }
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
+      - name: Verify the Linux compiler archive pin and selected tree
+        run: sh tests/linux/compiler-pin-test.sh
       - name: Build a Linux stevedore with clang22's Linux archive
         run: sh build/build.sh
       - name: Every host-agnostic suite, the determinism test included, must run, not skip
