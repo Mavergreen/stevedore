@@ -54,6 +54,8 @@ shape() {
   job "$1" publish > "$T/publish"
   grep -qx '    needs: \[ver, package, on-target, oracle, scan\]' "$T/publish" \
     || { echo "publish does not wait for the package, on-target and key-scan jobs"; return 1; }
+  grep -q 'product: stevedore' "$T/publish" \
+    || { echo "publish does not name the product required by shipyard"; return 1; }
   job "$1" scan > "$T/scan"
   grep -qx '    uses: Mavergreen/shipyard/.github/workflows/scan-for-key.yml@v1' "$T/scan" \
     && grep -qxF "    if: always() && needs.ver.outputs.publish == 'yes' && github.ref == 'refs/heads/main'" "$T/scan" \
@@ -152,6 +154,7 @@ mutant "a scan skipped after a failed signing run" "the key scan is not" W "s/^ 
 mutant "a pkg without the updater" "does not build the updater" W 's/"$RUNNER_TEMP\/stevedore" "$STEVEDORE_UPDATER"/"$RUNNER_TEMP\/stevedore"/'
 mutant "an unsigned release" "does not build the updater" W '/sign_and_appcast.sh" --product stevedore/d'
 mutant "a publish off main" "yes on main" W "/^  publish:\$/,\$s/ \&\& github.ref == 'refs\/heads\/main'//"
+mutant "a publisher without its required product" "does not name the product" W 's/product: stevedore, //'
 mutant "a hand-rolled publish" "is not shipyard's" W 's|publish-release.yml@v1|publish-release.yml@main|'
 mutant "an on-target that installs nothing" "does not install this run's pkg" W '/sudo installer -pkg "dist\/stevedore-$V.pkg"/d'
 mutant "an on-target that tests the build, not the pkg" "does not install this run's pkg" W 's/STEVEDORE="$SD" STEVEDORE_BUILD/STEVEDORE_BUILD/'

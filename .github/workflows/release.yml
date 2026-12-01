@@ -425,4 +425,4 @@ jobs:
     if: needs.ver.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
-    with: { version: "${{ needs.ver.outputs.version }}", artifact: stevedore }
+    with: { product: stevedore, version: "${{ needs.ver.outputs.version }}", artifact: stevedore }
