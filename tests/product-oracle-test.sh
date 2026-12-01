@@ -1,15 +1,8 @@
 #!/bin/sh
 # platform: macOS-only -- productbuild, pkgutil and Installer are the oracle stevedore product is checked against
 #   usage: sh tests/product-oracle-test.sh
-#          Runs shipyard's set_install_floor.sh with a productbuild that records the distribution.xml
-#          and base component it is given, then builds the same product with stevedore product, and
-#          builds the fixture product with productbuild directly. Each pair must expand to the same
-#          names in the same xar order, the same encodings and the same files, and set_install_floor.sh's
-#          own self-check must accept both. The Distributions are compared byte for byte except where
-#          productbuild itself varies: the bundle elements' order and their attributes' order (hash
-#          order, which differs between productbuild versions, so both are sorted), and updateKBytes="0",
-#          which productbuild on 10.9 omits and later productbuild writes (so it is removed), and what
-#          tests/fixtures/oracle/normalize.sh reconciles.
+#          Compares the fixture products directly with /usr/bin/productbuild, including resources,
+#          Distribution, nested components and no-payload cases. No shipyard packaging wrapper is an oracle.
 #          With passwordless sudo it then installs both fixture products, under throwaway identifiers
 #          and a scratch install location instead of the real dev.mavergreen.base, compares the receipts,
 #          the installed trees and the order the scripts ran in, and checks that Installer refuses both
@@ -28,9 +21,7 @@ SHIPYARD_SCRIPTS="${SHIPYARD_SCRIPTS:-/usr/local/mavergreen/shipyard/share/cmake
 fails=0
 fail() { echo "FAIL: $*" >&2; fails=$((fails + 1)); }
 
-[ "$(uname -s)" = Darwin ] && PRODUCTBUILD="$(command -v productbuild 2>/dev/null)" || { echo "product-oracle-test: SKIP (no productbuild)"; exit 77; }
-SIF="$SHIPYARD_SCRIPTS/set_install_floor.sh"
-[ -f "$SIF" ] || { echo "product-oracle-test: SKIP (no set_install_floor.sh in $SHIPYARD_SCRIPTS)"; exit 77; }
+[ "$(uname -s)" = Darwin ] && [ -x /usr/bin/productbuild ] && PRODUCTBUILD=/usr/bin/productbuild || { echo "product-oracle-test: SKIP (no productbuild)"; exit 77; }
 [ -x "$SD" ] || { echo "FAIL: no stevedore binary at $SD -- build it with sh build/build.sh, or set STEVEDORE" >&2; exit 1; }
 sudo=0
 sudo -n true 2>/dev/null && sudo=1
@@ -49,46 +40,10 @@ cleanup() {
 }
 trap cleanup EXIT
 MT=1672574400
+SOURCE_DATE_EPOCH=$MT; export SOURCE_DATE_EPOCH
 
-sed -n '/^X=\$(mktemp -d -t pkgfloor/,/the conclusion pane did not make it/p' "$SIF" > "$T/selfcheck.sh"
-grep -q 'FLOOR MISSING' "$T/selfcheck.sh" && grep -q 'is not first' "$T/selfcheck.sh" \
-  || fail "set_install_floor.sh's self-check is no longer where this test extracts it from"
-selfcheck() {
-  OUT="$1" MIN_OS="$2" CONCLUSION="$3" sh -eu "$T/selfcheck.sh" >/dev/null 2>"$T/selfcheck.err" \
-    || fail "set_install_floor.sh's self-check rejects $1: $(tr '\n' '|' < "$T/selfcheck.err")"
-}
-
-mkdir "$T/s" "$T/shim" "$T/cap" "$T/sifc"
+mkdir "$T/s"
 product_inputs "$SD" "$T/s" || fail "stevedore component of the fixture inputs exited $?"
-cp "$T/s/pkgs/product.pkg" "$T/sifc/"
-cat > "$T/shim/productbuild" <<EOF
-#!/bin/sh
-prev=""
-for a in "\$@"; do
-  case "\$prev" in
-    --distribution) cp "\$a" "$T/cap/distribution.xml" ;;
-    --package-path) [ ! -f "\$a/mavergreen-base.pkg" ] || cp "\$a/mavergreen-base.pkg" "$T/cap/" ;;
-  esac
-  prev="\$a"
-done
-exec "$PRODUCTBUILD" "\$@"
-EOF
-chmod 755 "$T/shim/productbuild"
-PATH="$T/shim:$PATH" sh "$SIF" --identifier dev.mavergreen.stevedore-test.product --title "Stevedore Test" \
-  --component "$T/sifc/product.pkg" --out "$T/sif.pb.pkg" --resources "$T/s/res" --welcome welcome.html \
-  --license license.txt --conclusion conclusion.html --require-scripts --host-arch x86_64 --min-os 10.9.5 \
-  --base-version 1.0.5 >/dev/null 2>"$T/sif.err" || fail "set_install_floor.sh failed: $(tr '\n' '|' < "$T/sif.err")"
-if [ -f "$T/cap/distribution.xml" ] && [ -f "$T/cap/mavergreen-base.pkg" ]; then
-  cmp -s "$T/cap/distribution.xml" "$FX/product/distribution.xml" \
-    || fail "set_install_floor.sh no longer writes tests/fixtures/product/distribution.xml: $(diff "$FX/product/distribution.xml" "$T/cap/distribution.xml" | tr '\n' '|')"
-  "$SD" product --distribution "$T/cap/distribution.xml" --package "$T/cap/mavergreen-base.pkg" --package "$T/sifc/product.pkg" \
-    --resources "$T/s/res" --mtime "$MT" --out "$T/sif.sd.pkg" || fail "stevedore product of set_install_floor.sh's inputs exited $?"
-  [ -f "$T/sif.sd.pkg" ] && same_products "set_install_floor.sh" "$T/sif.pb.pkg" "$T/sif.sd.pkg" || :
-  selfcheck "$T/sif.pb.pkg" 10.9.5 conclusion.html
-  selfcheck "$T/sif.sd.pkg" 10.9.5 conclusion.html
-else
-  fail "the productbuild shim saw no distribution.xml or no mavergreen-base.pkg"
-fi
 
 "$PRODUCTBUILD" --distribution "$T/s/distribution.xml" --resources "$T/s/res" --package-path "$T/s/pkgs" "$T/fx.pb.pkg" >/dev/null \
   || fail "productbuild of the fixture failed"
@@ -103,7 +58,7 @@ fi
 mkdir "$T/np" "$T/np.pb" "$T/np.sd"
 for k in "" -noscripts; do
   sc="--scripts $T/s/product-scripts"; [ -z "$k" ] || sc=""
-  pkgbuild --nopayload --identifier dev.mavergreen.stevedore-test.product --version 2.0 --install-location "/Library/Stevedore Test/product" $sc \
+  /usr/bin/pkgbuild --nopayload --identifier dev.mavergreen.stevedore-test.product --version 2.0 --install-location "/Library/Stevedore Test/product" $sc \
     "$T/np.pb/product.pkg" >/dev/null || fail "pkgbuild --nopayload$k failed"
   cp "$T/s/pkgs/mavergreen-base.pkg" "$T/np.pb/"
   "$SD" component --nopayload --identifier dev.mavergreen.stevedore-test.product --version 2.0 --install-location "/Library/Stevedore Test/product" $sc \

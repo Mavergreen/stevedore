@@ -9,13 +9,11 @@
 #   job anywhere runs on a macOS runner without a macos-runner:<workflow>:<job> deviation; and an ingredient in INGREDIENTS.md's
 #   Declared state is exactly what repackage-on-ingredient-bump.yml watches. Each check is shown to refuse a
 #   mutated copy. The package job also builds the Sparkle updater into the pkg and signs it, and a key scan precedes
-#   publish. The package job runs the pkgbuild and productbuild oracles with the pinned stevedore before it packages
-#   with it, INGREDIENTS.md no longer gives the bootstrap as a reason for the macOS runner, and the stevedore
+#   publish. The stevedore
 #   self-pin is declared as a deviation and is in no ingredient list, trigger, bot or Renovate manager.
-#   Those oracle tests are the pinned release's own (git archive of the tag components/stevedore/version names), so a
-#   feature HEAD's tests cover cannot fail against the older pinned binary.
-#   The package job compares its pkg with pkgbuild and productbuild (build/oracle-pkg.sh), and the macOS-runner deviation names every macOS dependency.
-#   ci.yml's vm-test and release.yml's on-target give the 10.9 guest shipyard's whole tree, not its scripts/ alone.
+#   Linux creates the package; one explicitly selected oracle job checks it with independent
+#   Apple tools and runs arm64 natively. Publication always waits for that job. CI compares Linux
+#   and 10.9 fixture bytes; the modern gate also compares its arm64 fixture bytes against Linux.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -54,7 +52,7 @@ shape() {
     && [ "$(awk '/pub=no/ { n = NR } /pub=yes/ { y = NR } END { print (n && y > n) }' "$T/ver")" = 1 ] \
     || { echo "the ver job can publish from something other than a dispatch on main"; return 1; }
   job "$1" publish > "$T/publish"
-  grep -qx '    needs: \[ver, package, on-target, scan\]' "$T/publish" \
+  grep -qx '    needs: \[ver, package, on-target, oracle, scan\]' "$T/publish" \
     || { echo "publish does not wait for the package, on-target and key-scan jobs"; return 1; }
   job "$1" scan > "$T/scan"
   grep -qx '    uses: Mavergreen/shipyard/.github/workflows/scan-for-key.yml@v1' "$T/scan" \
@@ -83,16 +81,15 @@ shape() {
     && grep -qF 'llvm-lipo" -create' "$T/package" \
     && grep -qF 'MAVERICKS_ALLOW_ARCHS: x86_64 arm64' "$T/package" \
     || { echo "the package job does not merge both slices, guard them and package them"; return 1; }
-  grep -qF 'STEVEDORE="$(sh build/fetch-stevedore.sh)/bin/stevedore"' "$T/package" \
-    && grep -qF 'sh "$pinned/tests/component-oracle-test.sh"' "$T/package" \
-    && grep -qF 'sh "$pinned/tests/product-oracle-test.sh"' "$T/package" \
-    && grep -qF 'STEVEDORE_ORACLE: 1' "$T/package" \
-    && grep -qF 'echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"' "$T/package" \
-    && [ -f "$REPO/build/oracle-pkg.sh" ] \
-    && grep -qF 'sh "$SELF/oracle-pkg.sh"' "$REPO/build/package-pkg.sh" \
-    && grep -qF 'git archive "$(tr -d '"' \\t\\n'"' < components/stevedore/version)" | tar -x -C "$pinned"' "$T/package" \
-    && [ "$(awk '/product-oracle-test.sh/ { o = NR } /build\/package-pkg.sh/ { p = NR } END { print (o && p > o) }' "$T/package")" = 1 ] \
-    || { echo "the package job does not run the oracles with the pinned stevedore before it packages with it"; return 1; }
+  job "$1" oracle > "$T/modern"
+  grep -q 'runs-on: ubuntu-latest' "$T/package" \
+    && grep -q 'runs-on: macos-26' "$T/modern" \
+    && grep -qF 'sh tests/component-oracle-test.sh' "$T/modern" \
+    && grep -qF 'sh tests/product-oracle-test.sh' "$T/modern" \
+    && grep -qF 'sh build/oracle-pkg.sh' "$T/modern" \
+    && grep -qF 'inputs.apple_oracle' "$T/modern" \
+    && grep -qF 'STEVEDORE_ORACLE_INPUTS_OUT:' "$T/package" \
+    || { echo "the package job does not run the oracles in one explicit Apple gate after Linux packaging"; return 1; }
   grep -qF 'app="$(sh build/build-updater.sh)"' "$T/package" \
     && grep -qF 'sh build/package-pkg.sh "$RUNNER_TEMP/stevedore" "$STEVEDORE_UPDATER"' "$T/package" \
     && grep -qF 'sh "$SHIPYARD_SCRIPTS/sign_and_appcast.sh" --product stevedore --feed-dir dist' "$T/package" \
@@ -110,12 +107,12 @@ shape() {
   for _j in $(macos_jobs "$1" "$4"); do
     grep -q "^- macos-runner:[^:]*\.yml:$_j: ." "$3" || { echo "the $_j job runs on macOS with no macos-runner:<workflow>:$_j deviation"; return 1; }
   done
-  _pkgdev="$(sed -n 's/^- macos-runner:release.yml:package: //p' "$3")"
+  _pkgdev="$(sed -n 's/^- macos-runner:release.yml:oracle: //p' "$3")"
   case "$_pkgdev" in *ootstrap*|*"before its first release"*|*"pkgbuild and productbuild through"*) echo "macos-runner:package still gives the bootstrap as a reason"; return 1 ;; esac
-  for _r in "arm64 slice" "Sparkle updater" PlistBuddy "pkgutil --expand-full" "build/oracle-pkg.sh" Installer; do
+  for _r in "build/oracle-pkg.sh" Installer; do
     case "$_pkgdev" in *"$_r"*) ;; *) echo "macos-runner:package does not name its macOS dependency [$_r]"; return 1 ;; esac
   done
-  case "$_pkgdev" in *exit:*exit:*exit:*exit:*exit:*exit:*) ;; *) echo "macos-runner:package does not give each reason an exit"; return 1 ;; esac
+  case "$_pkgdev" in *exit:*) ;; *) echo "macos-runner:package does not give each reason an exit"; return 1 ;; esac
   grep -q '^- self-pin:stevedore: .*[Rr]evisit if' "$3" || { echo "no self-pin:stevedore deviation with its revisit trigger"; return 1; }
   ! sed -n '/^## Declared state/,/^## /p' "$3" | grep -q 'components/stevedore' \
     && ! grep -q 'components/stevedore' "$2" "$REPO/.github/renovate.json" "$REPO/.github/workflows/pins-bot.yml" \
@@ -149,8 +146,8 @@ mutant "Renovate PRs left unpackaged" "does not skip a same-repo PR" W "s/ || st
 mutant "a push to main that publishes" "other than a dispatch on main" W 's/ && \[ "$GITHUB_EVENT_NAME" = workflow_dispatch \]//'
 mutant "a dispatch on any ref" "other than a dispatch on main" W 's/\[ "$GITHUB_REF" = refs\/heads\/main \] && //'
 mutant "a publish decided before the guard" "other than a dispatch on main" W 's/^          pub=no$/          pub=yes/'
-mutant "a publish without the 10.9 job" "does not wait" W 's/^    needs: \[ver, package, on-target, scan\]$/    needs: [ver, package, scan]/'
-mutant "a publish without the key scan" "does not wait" W 's/^    needs: \[ver, package, on-target, scan\]$/    needs: [ver, package, on-target]/'
+mutant "a publish without the 10.9 job" "does not wait" W 's/^    needs: \[ver, package, on-target, oracle, scan\]$/    needs: [ver, package, scan]/'
+mutant "a publish without the key scan" "does not wait" W 's/^    needs: \[ver, package, on-target, oracle, scan\]$/    needs: [ver, package, on-target]/'
 mutant "a scan skipped after a failed signing run" "the key scan is not" W "s/^    if: always() \&\& needs.ver/    if: needs.ver/"
 mutant "a pkg without the updater" "does not build the updater" W 's/"$RUNNER_TEMP\/stevedore" "$STEVEDORE_UPDATER"/"$RUNNER_TEMP\/stevedore"/'
 mutant "an unsigned release" "does not build the updater" W '/sign_and_appcast.sh" --product stevedore/d'
@@ -159,12 +156,7 @@ mutant "a hand-rolled publish" "is not shipyard's" W 's|publish-release.yml@v1|p
 mutant "an on-target that installs nothing" "does not install this run's pkg" W '/sudo installer -pkg "dist\/stevedore-$V.pkg"/d'
 mutant "an on-target that tests the build, not the pkg" "does not install this run's pkg" W 's/STEVEDORE="$SD" STEVEDORE_BUILD/STEVEDORE_BUILD/'
 mutant "a packager that is not checked against the oracles" "does not run the oracles" W '/product-oracle-test.sh/d'
-mutant "oracle tests taken from HEAD, not the pinned tag" "does not run the oracles" W 's|sh "$pinned/tests/product-oracle-test.sh"|sh tests/product-oracle-test.sh|'
-mutant "oracle tests from a tree other than the pinned tag's" "does not run the oracles" W 's|git archive "$(tr|git archive HEAD "$(tr|'
-mutant "the bootstrap reason kept" "still gives the bootstrap" I 's/for six reasons\. (1)/for six reasons. The packager cannot package itself before its first release. (1)/'
-mutant "the updater reason dropped" "does not name its macOS dependency" I 's/Sparkle updater is built there/Sparkle thing is built there/'
-mutant "the oracle comparison dropped from the deviation" "does not name its macOS dependency" I 's/build\/oracle-pkg.sh builds/the oracle builds/'
-mutant "a package job that skips the release-pkg comparison" "does not run the oracles" W '/STEVEDORE_ORACLE: 1/d'
+mutant "the oracle comparison dropped from the deviation" "does not name its macOS dependency" I 's/build\/oracle-pkg.sh/the oracle/'
 mutant "an undeclared self-pin" "no self-pin:stevedore deviation" I '/^- self-pin:stevedore:/d'
 mutant "a self-pin the repackage trigger watches" "would release again" R 's|^      - components/zlib/version$|&\
       - components/stevedore/version|'
@@ -175,7 +167,7 @@ mutant "a vm-test guest pointed at the old scripts copy" "the vm-test job does n
 mutant "an unchecked tarball" "is not checked" W '/python3 "$SHIPYARD_SCRIPTS\/product-tar.py"/d'
 mutant "\${{ }} in a run: block" 'a run: block holds' W 's/^          set -eu$/          echo "${{ github.event.head_commit.message }}"/'
 mutant "an undeclared macOS job" "no macos-runner:<workflow>:on-target deviation" W '/^  on-target:$/,/^  publish:$/s/runs-on: ubuntu-latest/runs-on: macos-26/'
-mutant "a dropped macOS deviation" "no macos-runner:<workflow>:package deviation" I '/^- macos-runner:release.yml:package:/d'
+mutant "a dropped macOS deviation" "no macos-runner:<workflow>:oracle deviation" I '/^- macos-runner:release.yml:oracle:/d'
 mutant "an unwatched ingredient" "not the declared ingredients" R '/components\/clang22\/sha256/d'
 mutant "a declared ingredient the trigger misses" "not the declared ingredients" I 's/^- zlib: components\/zlib\/version$/&\
 - extra: components\/extra\/version/'

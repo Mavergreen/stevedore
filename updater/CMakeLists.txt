@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(StevedoreUpdater LANGUAGES OBJC)
 find_package(MavericksShipyard REQUIRED)
+# platform: shipyard supports the pinned clang22 updater build on Linux and macOS.
+set(MAVERICKS_REQUIRE_APPLECLANG OFF)
 include(Mavericks)
 include(MavericksSparkle)
 get_filename_component(STEVEDORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)

@@ -5,7 +5,7 @@
 #          stevedore_build_dir names, and prints it. STEVEDORE_TARGET picks what it runs on: darwin (the
 #          default on a Mac) or linux (the default on Linux); a Linux host builds either, a Mac only darwin.
 #          A darwin build targets the family's pinned SDK for ARCH (x86_64, the default, or arm64, on a
-#          Mac only) through MavericksToolchain.cmake. The compiler is the clang22 build/fetch-clang22.sh
+#          Mac or Linux) through MavericksToolchain.cmake. The compiler is the clang22 build/fetch-clang22.sh
 #          prints, unless CC names another; CMAKE overrides the cmake (default: shipyard-cmake on a Mac,
 #          the host's cmake on Linux).
 set -eu
@@ -35,9 +35,12 @@ if [ -n "$CL" ]; then
   export LIPO OTOOL NM STRINGS
 fi
 if [ "$target" = darwin ]; then
+  if [ -n "$CL" ]; then
+    floor=10.9; [ "$arch" != arm64 ] || floor=11.0
+    set -- "$@" -DCMAKE_C_COMPILER_TARGET="$arch-apple-macos$floor"
+  fi
   set -- "$@" -DCMAKE_TOOLCHAIN_FILE="$SHIPYARD_SCRIPTS/../MavericksToolchain.cmake" -DCMAKE_OSX_ARCHITECTURES="$arch"
   if [ "$host" = Linux ] && [ -n "$CL" ]; then
-    "$CL/bin/setup-sdk" "$(sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh")" >&2
     set -- "$@" -DCMAKE_INSTALL_NAME_TOOL="$CL/bin/llvm-install-name-tool" -DCMAKE_STRIP="$CL/bin/llvm-strip"
   fi
   # platform: clang22-cross's clang.cfg is x86_64 10.9's: its --target, its sysroot and librecaulk.a
