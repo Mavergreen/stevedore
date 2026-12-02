@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      apple_oracle:
+        description: "Run the combined Apple oracle and native arm64 gate (coordinate capacity first)"
+        type: boolean
+        default: false
       repackage:
         description: "Publish a packaging-only .N+1 even though this declared state is released"
         type: boolean
@@ -47,7 +51,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          ver="$(sh "$SHIPYARD_SCRIPTS/self-upstream-version.sh")"
+          mode="$(sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
+          ver="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product stevedore --mode "$mode")"
           pub=no
           if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             if [ "$REPACKAGE" = true ]; then
@@ -62,8 +67,26 @@ jobs:
           { echo "ver=$ver"; echo "publish=$pub"; } >> "$GITHUB_OUTPUT"
           echo "version=$ver publish=$pub"
 
-  build-linux:
+  version-check:
     needs: ver
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Check the version and release notes before any build or Apple gate
+        env:
+          PUBLISHING: ${{ needs.ver.outputs.publish }}
+        run: |
+          set -eu
+          mode="$(sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
+          V="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product stevedore --mode "$mode")"
+          sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product stevedore --version "$V" \
+            --sha "$GITHUB_SHA" --publishing "$PUBLISHING" --mode "$mode"
+
+  build-linux:
+    needs: [ver, version-check]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -80,15 +103,19 @@ jobs:
         run: printf '%s\n' "$VER" > VERSION
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
-      - name: Build the Linux stevedore and the x86_64 10.9 one with clang22's Linux archive
+      - name: Verify the Linux compiler archive pin and selected tree
+        run: sh tests/linux/compiler-pin-test.sh
+      - name: Build Linux and both Darwin slices with the shared pinned clang22/SDK installer
         run: |
           set -eu
           L="$(STEVEDORE_TARGET=linux sh build/build.sh)"
           D="$(STEVEDORE_TARGET=darwin sh build/build.sh)"
+          A="$(ARCH=arm64 STEVEDORE_TARGET=darwin sh build/build.sh)"
           echo "STEVEDORE_LINUX=$L" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/cross-x86_64"
+          mkdir -p "$RUNNER_TEMP/cross-x86_64" "$RUNNER_TEMP/cross-arm64"
           for b in stevedore stevedore-golden stevedore-pin-mismatch stevedore-component-limits stevedore-cpio-limits; do
             cp "$D/$b" "$RUNNER_TEMP/cross-x86_64/"
+            cp "$A/$b" "$RUNNER_TEMP/cross-arm64/"
           done
       - name: The Linux stevedore carries this version
         env:
@@ -127,7 +154,14 @@ jobs:
             "$(sha256sum < "$STEVEDORE_TARBALL" | cut -c1-64)" "$x"
           echo "STEVEDORE_FROM_TARBALL=$x/bin/stevedore" >> "$GITHUB_ENV"
       - name: Every host-agnostic suite runs the tarball's stevedore, and none skips
+        env:
+          STEVEDORE_DETERMINISM_OUT: ${{ runner.temp }}/determinism
         run: STEVEDORE="$STEVEDORE_FROM_TARBALL" STEVEDORE_BUILD="$STEVEDORE_LINUX" sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
+      - uses: actions/upload-artifact@v7
+        with:
+          name: determinism-release-linux
+          path: ${{ runner.temp }}/determinism
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: dist-linux
@@ -138,20 +172,18 @@ jobs:
           name: cross-x86_64
           path: ${{ runner.temp }}/cross-x86_64
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cross-arm64
+          path: ${{ runner.temp }}/cross-arm64
+          if-no-files-found: error
       - name: The build must not have written into the source tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
-  # spec: INGREDIENTS.md "Conformance deviations", macos-runner:package -- this job needs macOS for the arm64
-  #       slice, the Sparkle updater, PlistBuddy staging, pkgutil, the pkgbuild and productbuild comparison of
-  #       the pkg, and the Installer run of it; the pkg itself, base component included, is written by the
-  #       pinned stevedore
-  # spec: INGREDIENTS.md "Conformance deviations", macos-runner:package -- a same-repo PR's head already ran
-  #       here on its branch push, so its pull_request run skips this job and on-target; a fork's PR and a
-  #       Renovate PR, whose branch push release.yml does not build, run them
   package:
     needs: [ver, build-linux]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'renovate/')
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -163,20 +195,28 @@ jobs:
         env:
           VER: ${{ needs.ver.outputs.version }}
         run: printf '%s\n' "$VER" > VERSION
+      - name: The portable pkg readers need cpio
+        run: command -v cpio || { sudo apt-get update -qq && sudo apt-get install -y -qq cpio; }
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
       - uses: actions/cache@v6
         with:
-          path: ~/Library/Caches/mavergreen-pkgs/clang-22
+          path: ~/.cache/mavergreen-clang22
           key: clang22-cross-${{ hashFiles('components/clang22/version') }}
       - uses: actions/download-artifact@v8
         with: { name: cross-x86_64, path: "${{ runner.temp }}/cross-x86_64" }
-      - name: Build the arm64 stevedore with clang22-cross, and merge it with the x86_64 one
-        env:
-          ARCH: arm64
+      - uses: actions/download-artifact@v8
+        with: { name: cross-arm64, path: "${{ runner.temp }}/cross-arm64" }
+      - uses: actions/download-artifact@v8
+        with: { name: dist-linux, path: dist }
+      - name: Merge both Linux cross-built Darwin slices
         run: |
           set -eu
-          A="$(sh build/build.sh)"
+          A="$RUNNER_TEMP/cross-arm64"
+          chmod 755 "$A"/* "$RUNNER_TEMP/cross-x86_64"/*
+          mkdir "$RUNNER_TEMP/linux-packaged"
+          tar -xzf dist/*-linux-x86_64.tar.gz -C "$RUNNER_TEMP/linux-packaged"
+          echo "STEVEDORE_VERSION_READER=$RUNNER_TEMP/linux-packaged/opt/mavergreen/stevedore/bin/stevedore" >> "$GITHUB_ENV"
           CL="$(sh build/fetch-clang22.sh)"
           "$CL/bin/llvm-lipo" -create "$RUNNER_TEMP/cross-x86_64/stevedore" "$A/stevedore" -output "$RUNNER_TEMP/stevedore"
           chmod 755 "$RUNNER_TEMP/stevedore"
@@ -189,44 +229,17 @@ jobs:
         run: |
           set -eu
           app="$(sh build/build-updater.sh)"
-          feed="$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app/Contents/Info.plist")"
+          reader="$(sh build/fetch-stevedore.sh)/bin/stevedore"
+          feed="$("$reader" plist get "$app/Contents/Info.plist" SUFeedURL)"
           [ "$feed" = https://github.com/Mavergreen/stevedore/releases/latest/download/stevedore.xml ] \
             || { echo "::error::the updater polls $feed, not stevedore's feed"; exit 1; }
           echo "STEVEDORE_UPDATER=$app" >> "$GITHUB_ENV"
-      - name: The pinned stevedore passes the pkgbuild and productbuild oracles
-        run: |
-          set -eu
-          STEVEDORE="$(sh build/fetch-stevedore.sh)/bin/stevedore"
-          export STEVEDORE
-          pinned="$RUNNER_TEMP/stevedore-pinned-source"
-          rm -rf "$pinned"
-          mkdir "$pinned"
-          git archive "$(tr -d ' \t\n' < components/stevedore/version)" | tar -x -C "$pinned"
-          sh "$pinned/tests/component-oracle-test.sh"
-          sh "$pinned/tests/product-oracle-test.sh"
       - name: Every mtime in the pkg is HEAD's commit time
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-      - name: Package the universal pkg, and compare it with what pkgbuild and productbuild write from the same inputs
+      - name: Package the universal pkg and save its inputs for the independent Apple gate
         env:
-          STEVEDORE_ORACLE: 1
+          STEVEDORE_ORACLE_INPUTS_OUT: ${{ runner.temp }}/oracle-inputs.tar.gz
         run: sh build/package-pkg.sh "$RUNNER_TEMP/stevedore" "$STEVEDORE_UPDATER"
-      - uses: actions/download-artifact@v8
-        with: { name: dist-linux, path: dist }
-      - name: The pkg installs here, and its arm64 slice runs
-        env:
-          VER: ${{ needs.ver.outputs.version }}
-        run: |
-          set -eu
-          sudo installer -pkg "dist/stevedore-$VER.pkg" -target /
-          got="$(pkgutil --pkg-info dev.mavergreen.stevedore | sed -n 's/^version: //p')"
-          [ "$got" = "$VER" ] || { echo "::error::the receipt says $got, not $VER"; exit 1; }
-          got="$(/usr/local/mavergreen/bin/stevedore --version)"
-          [ "$got" = "stevedore $VER" ] || { echo "::error::the installed stevedore says '$got', not 'stevedore $VER'"; exit 1; }
-          [ "$(uname -m)" = arm64 ] && [ "$(arch)" = arm64 ] || { echo "::error::this runner is not running arm64 natively"; exit 1; }
-          upd="/Library/Application Support/Mavergreen/stevedore-updater.app"
-          got="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$upd/Contents/Info.plist")"
-          [ "$got" = "$VER" ] || { echo "::error::the installed updater says $got, not $VER"; exit 1; }
-          /usr/local/bin/mavergreen check
       - name: Ingredient pins are well declared
         run: sh "$SHIPYARD_SCRIPTS/check-ingredient-pins.sh"
       - name: Release notes
@@ -283,8 +296,67 @@ jobs:
             dist/build-info.txt
             dist/RELEASE_NOTES.md
             dist/*.xml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oracle-inputs
+          path: ${{ runner.temp }}/oracle-inputs.tar.gz
+          if-no-files-found: error
       - name: The build must not have written into the source tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
+
+  # platform: Apple tools and native arm64 are the only paid macOS work. Publication always waits for this gate.
+  oracle:
+    needs: [ver, build-linux, package]
+    if: needs.ver.outputs.publish == 'yes' || inputs.apple_oracle == true
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { name: stevedore, path: dist }
+      - uses: actions/download-artifact@v8
+        with: { name: cross-arm64, path: sd }
+      - uses: actions/download-artifact@v8
+        with: { name: oracle-inputs, path: oracle }
+      - uses: actions/download-artifact@v8
+        with: { name: determinism-release-linux, path: determinism-linux }
+      - name: Current Apple tools compare the cross-built candidate and the Linux-built release package
+        env:
+          VER: ${{ needs.ver.outputs.version }}
+          STEVEDORE_BUILD: ${{ github.workspace }}/sd
+          STEVEDORE_REQUIRE_ORACLE: 1
+        run: |
+          set -eu
+          chmod 755 sd/*
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          STEVEDORE_DETERMINISM_OUT="$PWD/determinism-arm64" sh tests/determinism-test.sh
+          cmp determinism-linux/SHA256SUMS determinism-arm64/SHA256SUMS
+          sh tests/bom-test.sh
+          sh tests/cpio-test.sh
+          sh tests/xar-test.sh
+          sh tests/component-oracle-test.sh
+          sh tests/product-oracle-test.sh
+          sh tests/package-pkg-test.sh
+          mkdir oracle/work
+          tar -xzf oracle/oracle-inputs.tar.gz -C oracle/work
+          sh build/oracle-pkg.sh "$PWD/oracle/work" "$PWD/dist/stevedore-$VER.pkg" "$SOURCE_DATE_EPOCH" "$VER"
+      - name: The pkg installs here, and its arm64 slice runs
+        env:
+          VER: ${{ needs.ver.outputs.version }}
+        run: |
+          set -eu
+          sudo installer -pkg "dist/stevedore-$VER.pkg" -target /
+          got="$(pkgutil --pkg-info dev.mavergreen.stevedore | sed -n 's/^version: //p')"
+          [ "$got" = "$VER" ] || { echo "::error::the receipt says $got, not $VER"; exit 1; }
+          got="$(/usr/local/mavergreen/bin/stevedore --version)"
+          [ "$got" = "stevedore $VER" ] || { echo "::error::the installed stevedore says '$got', not 'stevedore $VER'"; exit 1; }
+          [ "$(uname -m)" = arm64 ] && [ "$(arch)" = arm64 ] || { echo "::error::this runner is not running arm64 natively"; exit 1; }
+          upd="/Library/Application Support/Mavergreen/stevedore-updater.app"
+          got="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$upd/Contents/Info.plist")"
+          [ "$got" = "$VER" ] || { echo "::error::the installed updater says $got, not $VER"; exit 1; }
+          /usr/local/bin/mavergreen check
 
   # spec: shipyard SKILL.md "Acceptance on real 10.9" (check 29) -- this run's own pkg, installed on Mac OS X 10.9,
   #       and every suite run against the stevedore it installed
@@ -351,8 +423,8 @@ jobs:
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
   publish:
-    needs: [ver, package, on-target, scan]
+    needs: [ver, package, on-target, oracle, scan]
     if: needs.ver.outputs.publish == 'yes' && github.ref == 'refs/heads/main'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
-    with: { version: "${{ needs.ver.outputs.version }}", artifact: stevedore }
+    with: { product: stevedore, version: "${{ needs.ver.outputs.version }}", artifact: stevedore }

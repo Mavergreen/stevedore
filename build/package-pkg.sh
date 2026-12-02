@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- shipyard's stage_product.sh runs PlistBuddy, and fetch-stevedore.sh and the self-check run pkgutil; the pkg itself is written by the pinned stevedore
+# platform: host-agnostic
 #   usage: sh build/package-pkg.sh BINARY UPDATER_APP
 #          Writes dist/stevedore-<VER>.pkg, installing BINARY as /usr/local/mavergreen/stevedore/bin/stevedore
 #          and UPDATER_APP (build/build-updater.sh's stevedore-updater.app) as stevedore's Sparkle updater,
@@ -25,6 +25,7 @@ BIN="$1"; APP="${2%/}"
 VER="$(sed -n 1p VERSION | tr -d ' \t')"
 [ -n "$VER" ] || { echo "package-pkg: VERSION is empty" >&2; exit 1; }
 PACKAGER="${STEVEDORE_PACKAGER:-$(sh "$SELF/fetch-stevedore.sh")/bin/stevedore}"
+unset STEVEDORE
 [ -x "$PACKAGER" ] || { echo "package-pkg: no packager at $PACKAGER" >&2; exit 1; }
 LIPO="${LIPO:-$(sh "$SELF/fetch-clang22.sh")/bin/llvm-lipo}"
 for m in "$BIN" "$APP/Contents/MacOS/stevedore-updater"; do
@@ -32,7 +33,9 @@ for m in "$BIN" "$APP/Contents/MacOS/stevedore-updater"; do
   archs="$(printf '%s\n' $raw | LC_ALL=C sort | tr '\n' ' ')"
   [ "$archs" = "arm64 x86_64 " ] || { echo "package-pkg: $m carries [$raw], not exactly arm64 and x86_64" >&2; exit 1; }
 done
-got="$("$BIN" --version 2>/dev/null || :)"
+# platform: Cross-built Darwin executables cannot run on Linux; each slice is run in the platform gates.
+VERSION_READER="${STEVEDORE_VERSION_READER:-$BIN}"
+got="$("$VERSION_READER" --version 2>/dev/null || :)"
 [ "$got" = "stevedore $VER" ] || { echo "package-pkg: $BIN --version says '$got', not 'stevedore $VER'" >&2; exit 1; }
 
 BUILD_ROOT="$(stevedore_build_root)"
@@ -47,18 +50,22 @@ cp "$BIN" "$P/bin/stevedore"
 chmod 755 "$P/bin/stevedore"
 
 sh "$SHIPYARD_SCRIPTS/stage_product.sh" --stage "$WORK/root" --product stevedore \
-  --name "stevedore for Mavericks" --version "$VER" --updater-app "$APP" --scripts-out "$WORK/scripts" >&2
+  --name "stevedore for Mavericks" --version "$VER" --updater-app "$APP" --slim-host bin/stevedore --scripts-out "$WORK/scripts" >&2
 MT="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
 case "$MT" in ''|*[!0-9]*) echo "package-pkg: the pkg time '$MT' is not an epoch" >&2; exit 1 ;; esac
 if [ -f "$SHIPYARD_SCRIPTS/../MavericksShipyardConfigVersion.cmake" ]; then
   BV="$(sed -n 's/.*set(PACKAGE_VERSION "\([^"]*\)").*/\1/p' "$SHIPYARD_SCRIPTS/../MavericksShipyardConfigVersion.cmake" | sed -n 1p)"
+elif [ -n "${SHIPYARD_VERSION:-}" ]; then
+  BV="$SHIPYARD_VERSION"
 else
-  BV="$(sh "$SHIPYARD_SCRIPTS/shipyard-version.sh" | sed -n 's/^FULL=//p')"
+  BV="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product shipyard --root "$SHIPYARD_SCRIPTS/..")"
+  BV="${BV#v}"
 fi
 case "$BV" in ''|*[!0-9.]*|.*|*.|*..*) echo "package-pkg: shipyard's version '$BV' is not dotted numeric" >&2; exit 1 ;; esac
 BR="$WORK/base/root/usr/local/mavergreen/.base/$BV"
 mkdir -p "$BR" "$WORK/base/scripts"
-sed "s/@MAVERGREEN_VERSION@/$BV/" "$SHIPYARD_SCRIPTS/mavergreen.sh" > "$BR/mavergreen"
+sed -e "s/@MAVERGREEN_VERSION@/$BV/" -e '/^\. "\$(dirname "\$0")\/lib\/host-arch\.sh"$/{' \
+  -e "r $SHIPYARD_SCRIPTS/lib/host-arch.sh" -e d -e '}' "$SHIPYARD_SCRIPTS/mavergreen.sh" > "$BR/mavergreen"
 chmod 755 "$BR/mavergreen"
 printf '/usr/local/mavergreen/bin\n/usr/local/mavergreen/sbin\n' > "$BR/paths"
 printf '/usr/local/mavergreen/share/man\n' > "$BR/manpaths"
@@ -92,11 +99,14 @@ out="dist/stevedore-$VER.pkg"
 rm -f "$out"
 "$PACKAGER" product --distribution "$WORK/distribution.xml" --package "$WORK/pkgs/mavergreen-base.pkg" \
   --package "$WORK/pkgs/stevedore.pkg" --mtime "$MT" --out "$out" >&2
-pkgutil --expand "$out" "$WORK/expanded" >&2
+"$PACKAGER" expand "$out" "$WORK/expanded" >&2
 [ "$(grep -o 'os-version min="[0-9.]*"' "$WORK/expanded/Distribution")" = 'os-version min="10.9.5"' ] \
   || { echo "package-pkg: the install floor 10.9.5 is not in $out" >&2; exit 1; }
 [ "$(sed -n 's/.*<line choice="\([^"]*\)".*/\1/p' "$WORK/expanded/Distribution" | grep -v '^default$' | sed -n 1p)" = dev.mavergreen.base ] \
   || { echo "package-pkg: dev.mavergreen.base is not first in $out" >&2; exit 1; }
+if [ -n "${STEVEDORE_ORACLE_INPUTS_OUT:-}" ]; then
+  tar -czf "$STEVEDORE_ORACLE_INPUTS_OUT" -C "$WORK" root scripts distribution.xml
+fi
 [ -z "${STEVEDORE_ORACLE:-}" ] || sh "$SELF/oracle-pkg.sh" "$WORK" "$out" "$MT" "$VER" >&2
 sh "$SHIPYARD_SCRIPTS/build-info.sh" dist/build-info.txt "pkg=stevedore-$VER.pkg" \
   identifier=dev.mavergreen.stevedore arch=x86_64,arm64 "mtime=$MT" \

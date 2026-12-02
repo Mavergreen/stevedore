@@ -1,0 +1,1 @@
+stevedore builds and packages both Mac architectures on Linux and checks its installer against Apple's package tools at the same epoch.

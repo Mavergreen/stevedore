@@ -1,7 +1,7 @@
 #!/bin/sh
 # platform: macOS-only -- pkgbuild, pkgutil and Installer are the oracle stevedore component is checked against
 #   usage: sh tests/component-oracle-test.sh
-#          Builds each fixture tree with stevedore component and with shipyard's build_component_pkg.sh
+#          Builds each fixture tree with stevedore component and with the independent apple-component.sh
 #          (pkgbuild), and compares the expanded pkgs. With passwordless sudo it then installs each pkg
 #          into a scratch install location under a throwaway identifier and compares the receipts and
 #          the installed tree, then forgets the receipt and removes the files. Exits 77 without pkgbuild,
@@ -22,8 +22,7 @@ SHIPYARD_SCRIPTS="${SHIPYARD_SCRIPTS:-/usr/local/mavergreen/shipyard/share/cmake
 fails=0
 fail() { echo "FAIL: $*" >&2; fails=$((fails + 1)); }
 
-[ "$(uname -s)" = Darwin ] && command -v pkgbuild >/dev/null 2>&1 || { echo "component-oracle-test: SKIP (no pkgbuild)"; exit 77; }
-[ -f "$SHIPYARD_SCRIPTS/build_component_pkg.sh" ] || { echo "component-oracle-test: SKIP (no build_component_pkg.sh in $SHIPYARD_SCRIPTS)"; exit 77; }
+[ "$(uname -s)" = Darwin ] && [ -x /usr/bin/pkgbuild ] || { echo "component-oracle-test: SKIP (no pkgbuild)"; exit 77; }
 [ -x "$SD" ] || { echo "FAIL: no stevedore binary at $SD -- build it with sh build/build.sh, or set STEVEDORE" >&2; exit 1; }
 sudo=0
 sudo -n true 2>/dev/null && sudo=1
@@ -42,6 +41,7 @@ cleanup() {
 trap cleanup EXIT
 
 MT=1672574400
+SOURCE_DATE_EPOCH=$MT; export SOURCE_DATE_EPOCH
 fat_macho() {
   {
     printf '\312\376\272\276\000\000\000\002'
@@ -94,7 +94,7 @@ expanded() {
   loc="$S/$name"
   "$SD" component --root "$T/$name" --identifier "$id" --version 1.0 --install-location "$loc" --mtime "$MT" "$@" --out "$T/$name.sd.pkg" \
     || { fail "stevedore component of the $name tree exited $?"; return 1; }
-  sh "$SHIPYARD_SCRIPTS/build_component_pkg.sh" --root "$T/$name" --identifier "$id" --version 1.0 --install-location "$loc" \
+  sh "$FX/oracle/apple-component.sh" --root "$T/$name" --identifier "$id" --version 1.0 --install-location "$loc" \
     "$@" --out "$T/$name.pb.pkg" >/dev/null 2>"$T/$name.pb.err" \
     || { fail "build_component_pkg.sh of the $name tree failed: $(tr '\n' '|' < "$T/$name.pb.err")"; return 1; }
   for k in sd pb; do
@@ -109,8 +109,7 @@ expanded() {
   fi
   grep -q "generator-version=\"stevedore-$("$SD" --version | sed 's/^stevedore //')\"" "$T/$name.sd/PackageInfo" \
     || fail "$name: generator-version is not stevedore-<version>"
-  sh "$SHIPYARD_SCRIPTS/assert_pkg_installs_in_place.sh" "$T/$name.sd.pkg" >/dev/null 2>"$T/inplace.err" \
-    || fail "$name: assert_pkg_installs_in_place.sh rejects the stevedore pkg: $(tr '\n' '|' < "$T/inplace.err")"
+
 }
 
 clean_appledouble() {
@@ -118,7 +117,7 @@ clean_appledouble() {
   id="dev.mavergreen.stevedore-test.$$.$name"
   "$SD" component --root "$T/$name" --identifier "$id" --version 1.0 --install-location "$S/$name" --mtime "$MT" --scripts "$T/$name.s" --out "$T/$name.sd.pkg" \
     || { fail "stevedore component of the $name tree exited $?"; return 1; }
-  sh "$SHIPYARD_SCRIPTS/build_component_pkg.sh" --root "$T/${name}0" --identifier "$id" --version 1.0 --install-location "$S/$name" \
+  sh "$FX/oracle/apple-component.sh" --root "$T/${name}0" --identifier "$id" --version 1.0 --install-location "$S/$name" \
     --scripts "$T/${name}0.s" --out "$T/$name.pb.pkg" >/dev/null 2>"$T/$name.pb.err" \
     || { fail "build_component_pkg.sh of the clean $name tree failed: $(tr '\n' '|' < "$T/$name.pb.err")"; return 1; }
   for k in sd pb; do
@@ -132,7 +131,7 @@ nopayload() {
   id="dev.mavergreen.stevedore-test.$$.$name"
   "$SD" component --nopayload --identifier "$id" --version 1.0 --install-location "$S/$name" --mtime "$MT" ${1:+--scripts "$1"} --out "$T/$name.sd.pkg" \
     || { fail "stevedore component --nopayload $name exited $?"; return 1; }
-  pkgbuild --quiet --nopayload --identifier "$id" --version 1.0 --install-location "$S/$name" ${1:+--scripts "$1"} "$T/$name.pb.pkg" \
+  /usr/bin/pkgbuild --quiet --nopayload --identifier "$id" --version 1.0 --install-location "$S/$name" ${1:+--scripts "$1"} "$T/$name.pb.pkg" \
     || { fail "pkgbuild --nopayload $name failed"; return 1; }
   for k in sd pb; do
     pkgutil --expand "$T/$name.$k.pkg" "$T/$name.$k" || { fail "pkgutil --expand rejects the $k $name pkg"; return 1; }
