@@ -19,7 +19,9 @@ if [ "$(uname -s)" = Linux ]; then
   shipyard_fetch_verified "${MAVERGREEN_RELEASES:-https://github.com}/Mavergreen/clang-22/releases/download/$V/$asset" \
     "$sha" "$cache" "$asset" >&2 || exit 1
   MAVERGREEN_CLANG22_CACHE="${MAVERGREEN_CLANG22_CACHE:-$(stevedore_build_root)/clang22}"
-  export MAVERGREEN_CLANG22_CACHE
+  # platform: CMake may install the same version globally while building the first slice.
+  CLANG22_INSTALLED="$MAVERGREEN_CLANG22_CACHE/$V/linux"
+  export MAVERGREEN_CLANG22_CACHE CLANG22_INSTALLED
 fi
 CL="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$SELF/../components/clang22")"
 if [ "$(uname -s)" = Linux ]; then

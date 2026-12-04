@@ -27,6 +27,12 @@ cp "$SHIPYARD_SCRIPTS/mavericks_fetch.sh" "$SHIPYARD_SCRIPTS/product-tar.py" "$T
 printf 'compiler A\n' > "$T/archive/opt/mavergreen/clang22/bin/clang"
 printf 'compiler B\n' > "$T/selected/bin/clang"
 chmod 755 "$T/archive/opt/mavergreen/clang22/bin/clang" "$T/selected/bin/clang"
+for tool in ld64.lld llvm-lipo llvm-otool llvm-nm llvm-strings; do
+  cp "$T/selected/bin/clang" "$T/selected/bin/$tool"
+  cp "$T/archive/opt/mavergreen/clang22/bin/clang" "$T/archive/opt/mavergreen/clang22/bin/$tool"
+done
+printf '<key>version</key>\n<string>1.2.3</string>\n' > "$T/selected/mavergreen.plist"
+cp "$T/selected/mavergreen.plist" "$T/archive/opt/mavergreen/clang22/"
 asset="$T/releases/Mavergreen/clang-22/releases/download/1.2.3/clang22-1.2.3-linux-x86_64.tar.gz"
 tar -czf "$asset" -C "$T/archive" opt
 sha="$(shasum -a 256 "$asset" | cut -c1-64)"
@@ -39,4 +45,22 @@ if PATH="$T/shim:$PATH" SHIPYARD_SCRIPTS="$T/shared" MAVERGREEN_RELEASES="file:/
   echo 'FAIL: accepted a selected compiler tree whose bytes differ from the committed archive' >&2; exit 1
 fi
 grep -q 'cached file contents changed' "$T/selected.out" || { cat "$T/selected.out" >&2; exit 1; }
+
+# platform: The shared helper prefers a same-version global install left by CMake.
+mv "$T/selected" "$T/global"
+rm "$T/global/.mavergreen-archive-sha256"
+cp "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$SHIPYARD_SCRIPTS/sdk-pins.sh" "$T/shared/"
+cat > "$T/shared/fetch_product_tar.sh" <<'SH'
+#!/bin/sh
+set -eu
+[ "$1" = clang22 ] && [ "$2" = 1.2.3 ]
+mkdir -p "$(dirname "$3")"
+python3 "$(dirname "$0")/product-tar.py" "$TEST_ARCHIVE" clang22 "$TEST_SHA" "$3"
+SH
+PATH="$T/shim:$PATH" SHIPYARD_SCRIPTS="$T/shared" MAVERGREEN_RELEASES="file://$T/releases" \
+  MAVERGREEN_TAR_CACHE="$T/other-cache" MAVERICKS_BUILD_ROOT="$T/build" SHIPYARD_FETCH_BACKOFF=0 \
+  MAVERGREEN_CLANG22_CACHE="$T/pinned" CLANG22_INSTALLED="$T/global" \
+  TEST_ARCHIVE="$asset" TEST_SHA="$sha" sh "$T/repo/build/fetch-clang22.sh" > "$T/global.out"
+[ "$(cat "$T/global.out")" = "$T/pinned/1.2.3/linux" ]
+[ "$(cat "$T/global/bin/clang")" = 'compiler B' ]
 echo 'compiler-pin-test: ok'

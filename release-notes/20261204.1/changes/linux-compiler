@@ -1,0 +1,1 @@
+Both Mac architectures now build with the same checksum-verified Clang archive on Linux, even when the first build installs a system copy of Clang.
