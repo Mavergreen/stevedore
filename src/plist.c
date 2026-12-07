@@ -1280,6 +1280,86 @@ fp_plist_get(const struct fp_plist *p, const char *keypath)
 	return fp_plist_lookup(p, keypath, &len, &why);
 }
 
+/* Removes a dict's entry, or an array's element (the later ones move up). The root cannot go. */
+int
+fp_plist_remove(struct fp_plist *p, const char *keypath)
+{
+	struct ctx c;
+	const char *k = strip(keypath), *last;
+	struct node *parent;
+	size_t idx = 0, klen;
+
+	c.name = p->name;
+	c.failed = 0;
+	if (*k == '\0') {
+		bad(&c, "cannot remove the root");
+		return FP_PLIST_MALFORMED;
+	}
+	last = strrchr(k, ':');
+	last = last == NULL ? k : last + 1;
+	parent = walk(p->root, k, last > k ? last - 1 : k);
+	klen = strlen(last);
+	if (parent == NULL || (parent->type != P_DICT && parent->type != P_ARRAY)
+	    || child(parent, last, klen, &idx) == NULL) {
+		bad(&c, "%s: no such entry", keypath);
+		return FP_PLIST_MISSING;
+	}
+	node_free(parent->kid[idx]);
+	if (parent->key != NULL)
+		free(parent->key[idx].s);
+	memmove(parent->kid + idx, parent->kid + idx + 1, (parent->n - idx - 1) * sizeof *parent->kid);
+	if (parent->key != NULL)
+		memmove(parent->key + idx, parent->key + idx + 1, (parent->n - idx - 1) * sizeof *parent->key);
+	parent->n--;
+	return 0;
+}
+
+static int keycmp(const void *a, const void *b);
+
+/* A dict's keys, one per line, in the order xml1 writes them (plutil's); the root dict with an empty
+ * keypath. A key that holds a newline cannot be printed one per line, so it is refused. */
+int
+fp_plist_keys(const struct fp_plist *p, const char *keypath, struct fp_buf *out)
+{
+	struct ctx c;
+	const char *k = strip(keypath);
+	const struct node *n = walk(p->root, k, k + strlen(k));
+	const struct str **keys;
+	size_t i;
+	int rc = 0;
+
+	c.name = p->name;
+	c.failed = 0;
+	if (n == NULL) {
+		bad(&c, "%s: no such entry", keypath);
+		return FP_PLIST_MISSING;
+	}
+	if (n->type != P_DICT) {
+		bad(&c, "%s is %s %s, not a dict", *k ? keypath : "the root", n->type == P_ARRAY ? "an" : "a", type_names[n->type]);
+		return FP_PLIST_NOT_SCALAR;
+	}
+	if (n->n == 0)
+		return 0;
+	if ((keys = malloc(n->n * sizeof *keys)) == NULL) {
+		bad(&c, "out of memory");
+		return FP_PLIST_MALFORMED;
+	}
+	for (i = 0; i < n->n; i++)
+		keys[i] = &n->key[i];
+	qsort(keys, n->n, sizeof *keys, keycmp);
+	for (i = 0; i < n->n && rc == 0; i++) {
+		if (memchr(keys[i]->s, '\n', keys[i]->len) != NULL) {
+			bad(&c, "a key holds a newline, so keys cannot list it");
+			rc = FP_PLIST_MALFORMED;
+		} else if (fp_buf_append(out, keys[i]->s, keys[i]->len) != 0 || fp_buf_append(out, "\n", 1) != 0) {
+			bad(&c, "out of memory");
+			rc = FP_PLIST_MALFORMED;
+		}
+	}
+	free(keys);
+	return rc;
+}
+
 int
 fp_plist_set(struct fp_plist *p, const char *keypath, const char *type, const char *value)
 {

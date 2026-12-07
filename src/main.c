@@ -36,6 +36,8 @@ usage(void)
 	    "       stevedore plist has FILE KEYPATH\n"
 	    "       stevedore plist set FILE KEYPATH string|integer|real|bool VALUE\n"
 	    "           (adds a missing entry; an existing one keeps its type, and a dict or array is refused)\n"
+	    "       stevedore plist remove FILE KEYPATH      (a missing entry exits 1)\n"
+	    "       stevedore plist keys FILE [KEYPATH]      (a dict's keys, one per line, in order; a non-dict exits 3)\n"
 	    "       stevedore plist xml1 FILE\n"
 	    "       stevedore sha1 < input\n"
 	    "       stevedore xar --mtime EPOCH --out FILE {zlib|none NAME SOURCE}...\n"
@@ -161,11 +163,14 @@ plist(int argc, char **argv)
 	int rc, why;
 
 	if (!((argc == 4 && strcmp(argv[2], "xml1") == 0) || (argc == 5 && strcmp(argv[2], "get") == 0)
-	    || (argc == 5 && strcmp(argv[2], "has") == 0) || (argc == 7 && strcmp(argv[2], "set") == 0)))
+	    || (argc == 5 && strcmp(argv[2], "has") == 0) || (argc == 7 && strcmp(argv[2], "set") == 0)
+	    || (argc == 5 && strcmp(argv[2], "remove") == 0)
+	    || ((argc == 4 || argc == 5) && strcmp(argv[2], "keys") == 0)))
 		return usage();
-	if (argv[2][0] == 's' && lstat(argv[3], &st) == 0) {
+	if ((argv[2][0] == 's' || argv[2][0] == 'r') && lstat(argv[3], &st) == 0) {
 		if (!S_ISREG(st.st_mode)) {
-			fprintf(stderr, "stevedore: %s: not a regular file; set edits only a regular file, never through a symlink\n", argv[3]);
+			fprintf(stderr, "stevedore: %s: not a regular file; %s edits only a regular file, never through a symlink\n",
+			    argv[3], argv[2]);
 			return FP_PLIST_MALFORMED;
 		}
 		mode = (long)(st.st_mode & 07777);
@@ -188,8 +193,14 @@ plist(int argc, char **argv)
 			perror("stevedore: writing standard output");
 			rc = 2;
 		}
-	} else if (argv[2][0] == 's') {
-		rc = fp_plist_set(p, argv[4], argv[5], argv[6]);
+	} else if (argv[2][0] == 'k') {
+		rc = fp_plist_keys(p, argc == 5 ? argv[4] : "", &b);
+		if (rc == 0 && (fwrite(b.p, 1, b.len, stdout) != b.len || fflush(stdout) != 0)) {
+			perror("stevedore: writing standard output");
+			rc = 2;
+		}
+	} else if (argv[2][0] == 's' || argv[2][0] == 'r') {
+		rc = argv[2][0] == 's' ? fp_plist_set(p, argv[4], argv[5], argv[6]) : fp_plist_remove(p, argv[4]);
 		if (rc == 0 && fp_plist_write_xml(p, &b) != 0) {
 			fputs("stevedore: out of memory\n", stderr);
 			rc = 2;

@@ -4,7 +4,10 @@
 #          For each NAME.plist here, writes NAME.binary1.plist (plutil -convert binary1), NAME.xml1
 #          (plutil -convert xml1), NAME.get (for each line of NAME.keys, "rc=N" and what
 #          `PlistBuddy -c 'Print :KEY'` printed, under TZ=UTC) and NAME.set.xml1 (NAME.sets applied
-#          in order with PlistBuddy Set, or Add when the entry is missing, then plutil -convert xml1).
+#          in order with PlistBuddy Set, or Add when the entry is missing, then plutil -convert xml1),
+#          NAME.remove.xml1 (NAME.removes deleted in order with PlistBuddy Delete, then plutil -convert
+#          xml1) and NAME.keylist (for each line of NAME.dicts, "== KEYPATH" and that dict's keys as
+#          plutil -extract writes it in xml1, which sorts them; an empty line is the root).
 #          Run it on 10.9 only, and say so in the commit.
 set -eu
 FX="$(cd "$(dirname "$0")" && pwd)"
@@ -32,4 +35,18 @@ for src in "$FX"/*.plist; do
     fi
   done < "$FX/$name.sets"
   plutil -convert xml1 -o "$FX/$name.set.xml1" "$T/set.plist"
+  cp "$src" "$T/remove.plist"
+  while IFS= read -r k; do
+    "$PB" -c "Delete :$k" "$T/remove.plist"
+  done < "$FX/$name.removes"
+  plutil -convert xml1 -o "$FX/$name.remove.xml1" "$T/remove.plist"
+  : > "$FX/$name.keylist"
+  while IFS= read -r k; do
+    if [ -z "$k" ]; then
+      plutil -convert xml1 -o "$T/dict.xml1" "$src"
+    else
+      plutil -extract "$(printf '%s' "$k" | tr : .)" xml1 -o "$T/dict.xml1" "$src"
+    fi
+    { echo "== $k"; sed -n 's:^	<key>\(.*\)</key>$:\1:p' "$T/dict.xml1"; } >> "$FX/$name.keylist"
+  done < "$FX/$name.dicts"
 done

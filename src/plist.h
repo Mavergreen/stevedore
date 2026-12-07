@@ -21,6 +21,8 @@ const char *fp_plist_get(const struct fp_plist *p, const char *keypath);
 int fp_plist_kind(const struct fp_plist *p, const char *keypath);
 const char *fp_plist_lookup(const struct fp_plist *p, const char *keypath, size_t *len, int *why);
 int fp_plist_set(struct fp_plist *p, const char *keypath, const char *type, const char *value);
+int fp_plist_remove(struct fp_plist *p, const char *keypath);
+int fp_plist_keys(const struct fp_plist *p, const char *keypath, struct fp_buf *out);
 int fp_plist_write_xml(const struct fp_plist *p, struct fp_buf *out);
 void fp_plist_free(struct fp_plist *p);
 

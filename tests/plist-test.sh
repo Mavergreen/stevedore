@@ -34,6 +34,17 @@ for name in app types components manifest many; do
       "$SD" plist set "$T/set.plist" ":$k" "$type" "$value" || fail "set :$k $type $value on $name.$form exited $?"
     done < "$FX/$name.sets"
     cmp -s "$T/set.plist" "$FX/$name.set.xml1" || fail "set on $name.$form differs from PlistBuddy then plutil: $(diff "$FX/$name.set.xml1" "$T/set.plist" | head -6 | tr '\n' '|')"
+    cp "$f" "$T/remove.plist"
+    while IFS= read -r k; do
+      "$SD" plist remove "$T/remove.plist" ":$k" || fail "remove :$k on $name.$form exited $?"
+    done < "$FX/$name.removes"
+    cmp -s "$T/remove.plist" "$FX/$name.remove.xml1" || fail "remove on $name.$form differs from PlistBuddy Delete then plutil: $(diff "$FX/$name.remove.xml1" "$T/remove.plist" | head -6 | tr '\n' '|')"
+    : > "$T/keylist"
+    while IFS= read -r k; do
+      echo "== $k" >> "$T/keylist"
+      "$SD" plist keys "$f" ":$k" >> "$T/keylist" || fail "keys :$k on $name.$form exited $?"
+    done < "$FX/$name.dicts"
+    cmp -s "$T/keylist" "$FX/$name.keylist" || fail "keys on $name.$form differ from plutil's xml1: $(diff "$FX/$name.keylist" "$T/keylist" | head -6 | tr '\n' '|')"
   done
   [ "$(head -c 8 "$FX/$name.binary1.plist")" = bplist00 ] || fail "$name.binary1.plist is not binary1"
 done
@@ -51,6 +62,23 @@ for c in "app.plist CFBundleDocumentTypes" "app.binary1.plist CFBundleDocumentTy
   [ "$rc" -eq 3 ] && [ ! -s "$T/c.out" ] && grep -q '^stevedore: ' "$T/c.err" \
     || fail "get of the container $2 in $1 exited $rc with: $(cat "$T/c.out" "$T/c.err")"
 done
+
+# remove and keys refuse, naming the reason, and a refused remove leaves the file as it was.
+for c in "1 remove :nosuch" "1 remove :CFBundleDocumentTypes:9" "2 remove :" "1 keys :nosuch" "3 keys :CFBundleDocumentTypes" "3 keys :CFBundleName"; do
+  set -- $c
+  cp "$FX/app.plist" "$T/r.plist"
+  rc=0; "$SD" plist "$2" "$T/r.plist" "$3" > "$T/r.out" 2> "$T/r.err" || rc=$?
+  [ "$rc" -eq "$1" ] && [ ! -s "$T/r.out" ] && grep -q '^stevedore: ' "$T/r.err" \
+    || fail "plist $2 $3 exited $rc, not $1: $(cat "$T/r.out" "$T/r.err")"
+  cmp -s "$T/r.plist" "$FX/app.plist" || fail "a refused plist $2 $3 changed the file"
+done
+[ -z "$("$SD" plist keys "$FX/types.plist" :edict)" ] || fail "keys of an empty dict printed something"
+cp "$FX/app.plist" "$T/rtarget.plist"; ln -s rtarget.plist "$T/rlink.plist"
+rc=0; "$SD" plist remove "$T/rlink.plist" :SUFeedURL 2>/dev/null || rc=$?
+[ "$rc" -eq 2 ] && [ -h "$T/rlink.plist" ] && cmp -s "$T/rtarget.plist" "$FX/app.plist" || fail "remove through a symlink exited $rc or changed its target"
+cp "$FX/app.plist" "$T/mode.remove.plist"; chmod 640 "$T/mode.remove.plist"
+"$SD" plist remove "$T/mode.remove.plist" :SUFeedURL || fail "remove :SUFeedURL exited $?"
+[ "$(ls -l "$T/mode.remove.plist" | cut -c1-10)" = "-rw-r-----" ] || fail "remove did not keep the file's mode"
 
 { printf 'bplist00\321\001\002\121f\042\077\000\000\000\010\013\015'; trailer 1 1 3 0 18; } > "$T/float32.plist"
 [ "$("$SD" plist get "$T/float32.plist" :f)" = 0.500000 ] || fail "a binary1 float32 does not read as 0.5"
