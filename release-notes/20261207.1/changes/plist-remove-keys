@@ -1,0 +1,1 @@
+stevedore plist can now remove an entry and list a dictionary's keys, so builds can edit an app's Info.plist on Linux without plutil.
