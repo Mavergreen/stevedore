@@ -63,7 +63,7 @@ for c in "app.plist CFBundleDocumentTypes" "app.binary1.plist CFBundleDocumentTy
     || fail "get of the container $2 in $1 exited $rc with: $(cat "$T/c.out" "$T/c.err")"
 done
 
-# remove and keys refuse, naming the reason, and a refused remove leaves the file as it was.
+# spec: src/main.c usage -- remove and keys refuse with a reason, and a refused remove leaves the file as it was.
 for c in "1 remove :nosuch" "1 remove :CFBundleDocumentTypes:9" "2 remove :" "1 keys :nosuch" "3 keys :CFBundleDocumentTypes" "3 keys :CFBundleName"; do
   set -- $c
   cp "$FX/app.plist" "$T/r.plist"
