@@ -36,6 +36,10 @@ is written by stevedore itself: MTIME 0, XFL 2, OS 3, no file name.
 - clang22: components/clang22/version
 - clang22-sha256: components/clang22/sha256
 
+## Trust
+
+- trust: none: plist and package reader; no TLS
+
 ## Conformance deviations
 
 - scheme: stevedore is its own upstream (no one else's release to repackage), so it versions itself by date as YYYYMMDD.N with no -mavericks.N axis
