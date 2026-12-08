@@ -1,16 +1,16 @@
 #!/bin/sh
 # platform: host-agnostic
 # usage: sh tests/release-workflow-test.sh
-#   .github/workflows/release.yml keeps the release shape: a push builds and never publishes, a dispatch on main
-#   does; publish waits for the package job and for the 10.9 on-target job, which installs this run's pkg in
+#   .github/workflows/release.yml keeps the release shape: the ver job takes its publish decision from shipyard's
+#   release-decision.sh alone (one decision for push, dispatch and reconcile; no repackage caller dispatches a second); publish waits for the package job and for the 10.9 on-target job, which installs this run's pkg in
 #   mavericks-vm and runs every suite against the stevedore it installed; both run once per same-repo PR head
 #   (its branch push), and on a fork's or Renovate's PR; the Linux tarball is
 #   opt/mavergreen/stevedore/ alone and passes shipyard's product-archive reader; no run: block holds ${{ }}; no
 #   job anywhere runs on a macOS runner without a macos-runner:<workflow>:<job> deviation; and an ingredient in INGREDIENTS.md's
-#   Declared state is exactly what repackage-on-ingredient-bump.yml watches. Each check is shown to refuse a
+#   repackage-on-ingredient-bump.yml, a second publisher, does not exist. Each check is shown to refuse a
 #   mutated copy. The package job also builds the Sparkle updater into the pkg and signs it, and a key scan precedes
 #   publish. The stevedore
-#   self-pin is declared as a deviation and is in no ingredient list, trigger, bot or Renovate manager.
+#   self-pin is declared as a deviation and is in no Declared state, bot or Renovate manager.
 #   Linux creates the package; one explicitly selected oracle job checks it with independent
 #   Apple tools and runs arm64 natively. Publication always waits for that job. CI compares Linux
 #   and 10.9 fixture bytes; the modern gate also compares its arm64 fixture bytes against Linux.
@@ -23,7 +23,7 @@ W="$REPO/.github/workflows/release.yml"
 R="$REPO/.github/workflows/repackage-on-ingredient-bump.yml"
 I="$REPO/INGREDIENTS.md"
 C="$REPO/.github/workflows/ci.yml"
-for f in "$W" "$R" "$I" "$C"; do [ -f "$f" ] || fail "$f does not exist"; done
+for f in "$W" "$I" "$C"; do [ -f "$f" ] || fail "$f does not exist"; done
 
 job() {  # job <workflow> <name> -- the job's lines
   awk -v j="  $2:" '$0 == j { on = 1; next } on && /^  [a-z]/ { exit } on { print }' "$1"
@@ -47,10 +47,12 @@ shape() {
       || { echo "the $_j job does not skip a same-repo PR's second run while running a fork's and Renovate's"; return 1; }
   done
   job "$1" ver > "$T/ver"
-  [ "$(grep -c 'pub=yes' "$T/ver")" = 2 ] \
-    && grep -qxF '          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then' "$T/ver" \
-    && [ "$(awk '/pub=no/ { n = NR } /pub=yes/ { y = NR } END { print (n && y > n) }' "$T/ver")" = 1 ] \
-    || { echo "the ver job can publish from something other than a dispatch on main"; return 1; }
+  # spec: shipyard release-decision.sh (QUEUE 230) -- it publishes only from main; the ver job adds no decision of its own
+  grep -q 'release-decision.sh" --product stevedore' "$T/ver" \
+    && grep -qxF '          ver="$(get version)"; pub="$(get publish)"; mode="$(get mode)"' "$T/ver" \
+    && ! grep -qE 'pub=(yes|no)|release-needed\.sh|release-mode\.sh' "$T/ver" \
+    || { echo "the ver job decides to publish somewhere other than release-decision.sh"; return 1; }
+  [ ! -f "$2" ] || { echo "repackage-on-ingredient-bump.yml dispatches a second publisher for a bump the push already publishes"; return 1; }
   job "$1" publish > "$T/publish"
   grep -qx '    needs: \[ver, package, on-target, oracle, scan\]' "$T/publish" \
     || { echo "publish does not wait for the package, on-target and key-scan jobs"; return 1; }
@@ -121,12 +123,8 @@ shape() {
   case "$_pkgdev" in *exit:*) ;; *) echo "macos-runner:package does not give each reason an exit"; return 1 ;; esac
   grep -q '^- self-pin:stevedore: .*[Rr]evisit if' "$3" || { echo "no self-pin:stevedore deviation with its revisit trigger"; return 1; }
   ! sed -n '/^## Declared state/,/^## /p' "$3" | grep -q 'components/stevedore' \
-    && ! grep -q 'components/stevedore' "$2" "$REPO/.github/renovate.json" "$REPO/.github/workflows/pins-bot.yml" \
-    || { echo "the stevedore self-pin is declared, watched, bot-managed or Renovate-tracked, so a bump would release again"; return 1; }
-  _declared="$(sed -n '/^## Declared state/,/^## /p' "$3" | sed -n 's/^- [a-z0-9-]*: \(components\/.*\)$/\1/p' | LC_ALL=C sort)"
-  _watched="$(sed -n 's/^      - \(components\/.*\)$/\1/p' "$2" | LC_ALL=C sort)"
-  [ -n "$_declared" ] && [ "$_declared" = "$_watched" ] \
-    || { echo "repackage-on-ingredient-bump.yml watches [$(echo $_watched)], not the declared ingredients [$(echo $_declared)]"; return 1; }
+    && ! grep -q 'components/stevedore' "$REPO/.github/renovate.json" "$REPO/.github/workflows/pins-bot.yml" \
+    || { echo "the stevedore self-pin is declared, bot-managed or Renovate-tracked, so a bump would release again"; return 1; }
 }
 shape "$W" "$R" "$I" "$C" > "$T/out" || fail "$(cat "$T/out")"
 
@@ -149,9 +147,8 @@ mutant "push on main only" "every branch but Renovate's" W "s|branches-ignore: \
 mutant "a package job that runs twice per PR" "the package job does not skip" W '/^  package:$/,/^  on-target:$/{/^    if: github.event_name/d;}'
 mutant "an on-target job that runs twice per PR" "the on-target job does not skip" W '/^  on-target:$/,/^  publish:$/{/^    if: github.event_name/d;}'
 mutant "Renovate PRs left unpackaged" "does not skip a same-repo PR" W "s/ || startsWith(github.head_ref, 'renovate\/')//"
-mutant "a push to main that publishes" "other than a dispatch on main" W 's/ && \[ "$GITHUB_EVENT_NAME" = workflow_dispatch \]//'
-mutant "a dispatch on any ref" "other than a dispatch on main" W 's/\[ "$GITHUB_REF" = refs\/heads\/main \] && //'
-mutant "a publish decided before the guard" "other than a dispatch on main" W 's/^          pub=no$/          pub=yes/'
+mutant "a decision beside release-decision.sh" "somewhere other than release-decision.sh" W 's/^          ver="$(get version)"; pub="$(get publish)"; mode="$(get mode)"$/&; pub=yes/'
+mutant "a ver job that never asks release-decision.sh" "somewhere other than release-decision.sh" W '/release-decision.sh" --product stevedore/d'
 mutant "a publish without the 10.9 job" "does not wait" W 's/^    needs: \[ver, package, on-target, oracle, scan\]$/    needs: [ver, package, scan]/'
 mutant "a publish without the key scan" "does not wait" W 's/^    needs: \[ver, package, on-target, oracle, scan\]$/    needs: [ver, package, on-target]/'
 mutant "a scan skipped after a failed signing run" "the key scan is not" W "s/^    if: always() \&\& needs.ver/    if: needs.ver/"
@@ -165,8 +162,8 @@ mutant "an on-target that tests the build, not the pkg" "does not install this r
 mutant "a packager that is not checked against the oracles" "does not run the oracles" W '/product-oracle-test.sh/d'
 mutant "the oracle comparison dropped from the deviation" "does not name its macOS dependency" I 's/build\/oracle-pkg.sh/the oracle/'
 mutant "an undeclared self-pin" "no self-pin:stevedore deviation" I '/^- self-pin:stevedore:/d'
-mutant "a self-pin the repackage trigger watches" "would release again" R 's|^      - components/zlib/version$|&\
-      - components/stevedore/version|'
+mutant "a self-pin in the Declared state" "would release again" I 's|^- zlib: components/zlib/version$|&\
+- stevedore: components/stevedore/version|'
 mutant "a thin pkg" "does not merge both slices" W 's/MAVERICKS_ALLOW_ARCHS: x86_64 arm64/MAVERICKS_ALLOW_ARCHS: x86_64/'
 mutant "an on-target guest with shipyard's scripts alone" "the on-target job does not give the 10.9 guest" W 's|cp -R "$(dirname "$SHIPYARD_SCRIPTS")" .shipyard$|cp -R "$SHIPYARD_SCRIPTS" .shipyard|'
 mutant "a vm-test guest with shipyard's scripts alone" "the vm-test job does not give the 10.9 guest" C 's|cp -R "$(dirname "$SHIPYARD_SCRIPTS")" .shipyard$|cp -R "$SHIPYARD_SCRIPTS" .shipyard-scripts|'
@@ -176,7 +173,4 @@ mutant "an unchecked tarball" "is not checked" W '/python3 "$SHIPYARD_SCRIPTS\/p
 mutant "\${{ }} in a run: block" 'a run: block holds' W 's/^          set -eu$/          echo "${{ github.event.head_commit.message }}"/'
 mutant "an undeclared macOS job" "no macos-runner:<workflow>:on-target deviation" W '/^  on-target:$/,/^  publish:$/s/runs-on: ubuntu-latest/runs-on: macos-26/'
 mutant "a dropped macOS deviation" "no macos-runner:<workflow>:oracle deviation" I '/^- macos-runner:release.yml:oracle:/d'
-mutant "an unwatched ingredient" "not the declared ingredients" R '/components\/clang22\/sha256/d'
-mutant "a declared ingredient the trigger misses" "not the declared ingredients" I 's/^- zlib: components\/zlib\/version$/&\
-- extra: components\/extra\/version/'
 echo "release-workflow OK"
