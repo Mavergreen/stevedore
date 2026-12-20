@@ -26,8 +26,10 @@ fi
 CL="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$SELF/../components/clang22")"
 if [ "$(uname -s)" = Linux ]; then
   # platform: version-only installed prefixes and mutable release sums cannot override the committed archive.
-  [ "$(cat "$CL/.mavergreen-archive-sha256" 2>/dev/null || :)" = "$sha" ] \
+  # platform: shipyard's stamp is the archive digest, alone or followed by what else the tree depends on (" tag=V").
+  stamp="$(sed -n 1p "$CL/.mavergreen-archive-sha256" 2>/dev/null || :)"
+  [ "${stamp%% *}" = "$sha" ] \
     || { echo "fetch-clang22: selected compiler is not from the committed archive" >&2; exit 1; }
-  python3 "$SHIPYARD_SCRIPTS/product-tar.py" "$cache/$asset" clang22 "$sha" "$CL" >&2
+  python3 "$SHIPYARD_SCRIPTS/product-tar.py" "$cache/$asset" clang22 "$stamp" "$CL" >&2
 fi
 printf '%s\n' "$CL"

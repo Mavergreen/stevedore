@@ -1,0 +1,1 @@
+Building Stevedore on Linux works again when the cached Clang records its release tag beside its checksum.

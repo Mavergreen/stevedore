@@ -49,7 +49,9 @@ grep -q 'cached file contents changed' "$T/selected.out" || { cat "$T/selected.o
 # platform: The shared helper prefers a same-version global install left by CMake.
 mv "$T/selected" "$T/global"
 rm "$T/global/.mavergreen-archive-sha256"
-cp "$SHIPYARD_SCRIPTS/fetch_clang22.sh" "$SHIPYARD_SCRIPTS/sdk-pins.sh" "$T/shared/"
+for f in $(sh "$SHIPYARD_SCRIPTS/script-closure.sh" fetch_clang22.sh); do
+  mkdir -p "$T/shared/$(dirname "$f")"; cp "$SHIPYARD_SCRIPTS/$f" "$T/shared/$f"
+done
 cat > "$T/shared/fetch_product_tar.sh" <<'SH'
 #!/bin/sh
 set -eu
