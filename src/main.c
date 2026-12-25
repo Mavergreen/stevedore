@@ -40,6 +40,7 @@ usage(void)
 	    "       stevedore plist remove FILE KEYPATH      (a missing entry exits 1)\n"
 	    "       stevedore plist keys FILE [KEYPATH]      (a dict's keys, one per line, in order; a non-dict exits 3)\n"
 	    "       stevedore plist xml1 FILE\n"
+	    "       stevedore decompress < input > output   (one gzip or bzip2 stream)\n"
 	    "       stevedore sha1 < input\n"
 	    "       stevedore xar --mtime EPOCH --out FILE {zlib|none NAME SOURCE}...\n"
 	    "       stevedore expand PKG DIR\n"
@@ -542,6 +543,8 @@ main(int argc, char **argv)
 		return printf("stevedore %s\n", STEVEDORE_VERSION) < 0 || fflush(stdout) != 0;
 	if (strcmp(argv[1], "bom") == 0)
 		return bom(argc, argv);
+	if (argc == 2 && strcmp(argv[1], "decompress") == 0)
+		return fp_decompress_stream(stdin, stdout);
 	if (argc == 2 && strcmp(argv[1], "sha1") == 0)
 		return sha1();
 	if (strcmp(argv[1], "xar") == 0)
