@@ -4,7 +4,7 @@
 #   .github/workflows/pins-bot.yml keeps the security shape of the family's pins bot: Renovate's branches only;
 #   permissions {}; the pins job (which touches upstream's bytes) reads only and persists no credentials; the
 #   push job's GITHUB_TOKEN reads only and it writes with the pins-bot App's token, contents: write alone; the
-#   bot's commit is the zlib and clang22 digests and nothing else; no ${{ }} in a run: block; the run
+#   bot's commit is the zlib, bzip2 and clang22 digests and nothing else; no ${{ }} in a run: block; the run
 #   the bot's own push starts cancels nothing and checks nothing. Each check is shown to refuse a mutated copy.
 set -eu
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,12 +47,12 @@ shape() {
   grep -qxF "  group: pins-bot-\${{ github.ref }}\${{ github.actor == 'mavergreen-pins-bot[bot]' && format('-{0}', github.run_id) || '' }}" "$1" \
     && grep -qxF "pins:     if: github.actor != 'mavergreen-pins-bot[bot]'" "$T/jobs" \
     || { echo "the run the bot's own push starts can cancel the run that pushed, or checks again"; return 1; }
-  grep -qF "commit -q -m \"chore(pins): verified zlib and Linux compiler digests\"" "$1" \
-    || { echo "the commit message is not chore(pins): verified zlib and Linux compiler digests"; return 1; }
-  [ "$(grep -c '^ *git add components/zlib/sha256 components/clang22/sha256$' "$1")" = 1 ] \
-    && [ "$(grep -c '^ *components/zlib/sha256 components/clang22/sha256$' "$1")" = 1 ] \
+  grep -qF "commit -q -m \"chore(pins): verified zlib, bzip2 and Linux compiler digests\"" "$1" \
+    || { echo "the commit message is not chore(pins): verified zlib, bzip2 and Linux compiler digests"; return 1; }
+  [ "$(grep -c '^ *git add components/zlib/sha256 components/bzip2/sha256 components/clang22/sha256$' "$1")" = 1 ] \
+    && [ "$(grep -c '^ *components/zlib/sha256 components/bzip2/sha256 components/clang22/sha256$' "$1")" = 1 ] \
     && [ "$(grep -c 'components/' "$1")" = 2 ] \
-    || { echo "the committed paths are not components/zlib/sha256 and components/clang22/sha256 alone"; return 1; }
+    || { echo "the committed paths are not components/zlib/sha256, components/bzip2/sha256 and components/clang22/sha256 alone"; return 1; }
 }
 shape "$W" > "$T/out" || fail "pins-bot.yml: $(cat "$T/out")"
 mutant() {  # mutant <what it breaks> <expected message> <sed script> -- shape must refuse the mutated workflow
@@ -83,7 +83,8 @@ mutant "a dispatch" "dispatches a run" 's/^          git push origin.*/&\
 mutant "another committer" "not the pins-bot App's bot's" 's/342268518+mavergreen-pins-bot/1+someone/'
 mutant "a changed concurrency group" "can cancel the run that pushed" "s/ && format('-{0}', github.run_id) || ''//"
 mutant "the pins job running on the bot's own push" "can cancel the run that pushed" "/^    if: github.actor != 'mavergreen-pins-bot\[bot\]'\$/d"
-mutant "another commit message" "the commit message" "s/verified zlib and Linux compiler digests/the tarball/"
+mutant "another commit message" "the commit message" "s/verified zlib, bzip2 and Linux compiler digests/the tarball/"
 mutant "another committed path" "the committed paths" 's|components/clang22/sha256$|components/clang22/version|'
-mutant "an extra committed path" "the committed paths" 's|^          git add components/zlib/sha256 components/clang22/sha256$|& UPSTREAM_VERSION components/x|'
+mutant "the bzip2 digest left out" "the committed paths" 's| components/bzip2/sha256||'
+mutant "an extra committed path" "the committed paths" 's|^          git add components/zlib/sha256 components/bzip2/sha256 components/clang22/sha256$|& UPSTREAM_VERSION components/x|'
 echo "pins-bot-workflow OK"

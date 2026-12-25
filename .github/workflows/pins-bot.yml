@@ -26,6 +26,7 @@ jobs:
       contents: read
     outputs:
       zlib_pin: ${{ steps.pin.outputs.zlib_pin }}
+      bzip2_pin: ${{ steps.pin.outputs.bzip2_pin }}
       clang22_pin: ${{ steps.pin.outputs.clang22_pin }}
     steps:
       - uses: actions/checkout@v7
@@ -42,12 +43,14 @@ jobs:
           set -eu
           zlib_pin="$(sh build/pin-zlib.sh fill origin/main)"
           echo "zlib_pin=$zlib_pin" >> "$GITHUB_OUTPUT"
+          bzip2_pin="$(sh build/pin-bzip2.sh fill origin/main)"
+          echo "bzip2_pin=$bzip2_pin" >> "$GITHUB_OUTPUT"
           clang22_pin="$(sh build/pin-clang22.sh fill origin/main)"
           echo "clang22_pin=$clang22_pin" >> "$GITHUB_OUTPUT"
 
   push:
     needs: pins
-    if: needs.pins.outputs.zlib_pin != '' || needs.pins.outputs.clang22_pin != ''
+    if: needs.pins.outputs.zlib_pin != '' || needs.pins.outputs.bzip2_pin != '' || needs.pins.outputs.clang22_pin != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -67,15 +70,17 @@ jobs:
       - name: Commit the digests to the branch, as the App, which starts ci.yml on its new head
         env:
           ZLIB_PIN: ${{ needs.pins.outputs.zlib_pin }}
+          BZIP2_PIN: ${{ needs.pins.outputs.bzip2_pin }}
           CLANG22_PIN: ${{ needs.pins.outputs.clang22_pin }}
           BRANCH: ${{ github.ref_name }}
         run: |
           set -eu
           if [ -n "$ZLIB_PIN" ]; then sh build/pin-zlib.sh apply $ZLIB_PIN; fi
+          if [ -n "$BZIP2_PIN" ]; then sh build/pin-bzip2.sh apply $BZIP2_PIN; fi
           if [ -n "$CLANG22_PIN" ]; then sh build/pin-clang22.sh apply $CLANG22_PIN; fi
-          git add components/zlib/sha256 components/clang22/sha256
+          git add components/zlib/sha256 components/bzip2/sha256 components/clang22/sha256
           git diff --cached --quiet && { echo "pins already current"; exit 0; }
           git -c user.name='mavergreen-pins-bot[bot]' -c user.email='342268518+mavergreen-pins-bot[bot]@users.noreply.github.com' \
-            commit -q -m "chore(pins): verified zlib and Linux compiler digests" \
-            components/zlib/sha256 components/clang22/sha256
+            commit -q -m "chore(pins): verified zlib, bzip2 and Linux compiler digests" \
+            components/zlib/sha256 components/bzip2/sha256 components/clang22/sha256
           git push origin "HEAD:refs/heads/$BRANCH"

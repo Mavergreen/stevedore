@@ -63,7 +63,7 @@ jobs:
           set -eu
           B="$(sh build/build.sh)"
           mkdir sd
-          for b in stevedore stevedore-golden stevedore-pin-mismatch stevedore-component-limits stevedore-cpio-limits; do
+          for b in stevedore stevedore-golden stevedore-pin-mismatch stevedore-bzip2-pin-mismatch stevedore-component-limits stevedore-cpio-limits; do
             cp "$B/$b" sd/
           done
           cp -R "$(dirname "$SHIPYARD_SCRIPTS")" .shipyard

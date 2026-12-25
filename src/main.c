@@ -12,6 +12,7 @@
 #include <zlib.h>
 
 #include "bom.h"
+#include "bz.h"
 #include "buf.h"
 #include "cli.h"
 #include "component.h"
@@ -516,6 +517,11 @@ main(int argc, char **argv)
 	if (fp_zlib_check() != 0) {
 		fprintf(stderr, "stevedore: linked zlib is %s, not the pinned %s\n",
 		    zlibVersion(), fp_zlib_pinned());
+		return 1;
+	}
+	if (fp_bzip2_check() != 0) {
+		fprintf(stderr, "stevedore: linked bzip2 is %s, not the pinned %s\n",
+		    fp_bzip2_linked(), fp_bzip2_pinned());
 		return 1;
 	}
 	if (argc < 2)

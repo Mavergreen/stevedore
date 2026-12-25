@@ -107,7 +107,7 @@ jobs:
           A="$(ARCH=arm64 STEVEDORE_TARGET=darwin sh build/build.sh)"
           echo "STEVEDORE_LINUX=$L" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/cross-x86_64" "$RUNNER_TEMP/cross-arm64"
-          for b in stevedore stevedore-golden stevedore-pin-mismatch stevedore-component-limits stevedore-cpio-limits; do
+          for b in stevedore stevedore-golden stevedore-pin-mismatch stevedore-bzip2-pin-mismatch stevedore-component-limits stevedore-cpio-limits; do
             cp "$D/$b" "$RUNNER_TEMP/cross-x86_64/"
             cp "$A/$b" "$RUNNER_TEMP/cross-arm64/"
           done

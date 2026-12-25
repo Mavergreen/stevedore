@@ -1,0 +1,6 @@
+#ifndef FP_BZIP2_PIN_H
+#define FP_BZIP2_PIN_H
+#ifndef FP_BZIP2_PINNED
+#define FP_BZIP2_PINNED "@STEVEDORE_BZIP2_VERSION@"
+#endif
+#endif
