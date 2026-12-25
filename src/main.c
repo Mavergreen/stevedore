@@ -359,9 +359,10 @@ expand_scripts(struct fp_xar *x, size_t i, const char *p)
 		return 2;
 	}
 	rc = fp_xar_extract(x, i, buf_sink, &gz);
-	if (rc == 0 && (rc = fp_gunzip(gz.p, gz.len, FP_SCRIPTS_MAX, &cpio)) != 0) {
+	if (rc == 0 && (rc = gz.len >= 3 && memcmp(gz.p, "BZh", 3) == 0
+	    ? fp_bunzip2(gz.p, gz.len, FP_SCRIPTS_MAX, &cpio) : fp_gunzip(gz.p, gz.len, FP_SCRIPTS_MAX, &cpio)) != 0) {
 		if (rc == -2)
-			fprintf(stderr, "stevedore: not a gzipped cpio archive: %s\n", x->file[i].path);
+			fprintf(stderr, "stevedore: not a gzip or bzip2 cpio archive: %s\n", x->file[i].path);
 		else if (rc == -3)
 			fprintf(stderr, "stevedore: expands past %d MiB: %s\n", FP_SCRIPTS_MAX >> 20, x->file[i].path);
 		else

@@ -194,7 +194,7 @@ read_component(struct component *c)
 		}
 		c->have[k] = 1;
 		c->toc[c->ntoc++] = k;
-		c->enc[k] = x.file[i].enc;
+		c->enc[k] = x.file[i].enc == FP_ENC_BZIP2 ? FP_ENC_ZLIB : x.file[i].enc;
 		rc = fp_xar_extract(&x, i, buf_sink, &c->data[k]);
 	}
 	fp_xar_free(&x);

@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include <bzlib.h>
 #include <zlib.h>
 
 #include "gz.h"
@@ -821,6 +822,8 @@ parse_data(struct dom *d, size_t di, struct fp_xar_file *f)
 		f->enc = FP_ENC_NONE;
 	else if (strcmp(k->style, "application/x-gzip") == 0)
 		f->enc = FP_ENC_ZLIB;
+	else if (strcmp(k->style, "application/x-bzip2") == 0)
+		f->enc = FP_ENC_BZIP2;
 	else
 		return -3;
 	if ((rc = data_number(d, di, "offset", &f->offset)) != 0 || (rc = data_number(d, di, "length", &f->length)) != 0
@@ -1084,6 +1087,48 @@ emit(fp_xar_sink sink, void *ctx, const struct fp_xar_file *f, struct fp_sha1 *s
 	return n == 0 || sink(ctx, p, n) == 0 ? 0 : -1;
 }
 
+static int
+extract_bzip2(struct fp_xar *x, struct fp_xar_file *f, fp_xar_sink sink, void *ctx, struct fp_sha1 *s,
+    unsigned long long *total)
+{
+	unsigned char in[CHUNK], o[CHUNK];
+	unsigned long long left = f->length;
+	bz_stream bs;
+	size_t take;
+	int br = BZ_OK, rc = 0;
+
+	memset(&bs, 0, sizeof bs);
+	if (BZ2_bzDecompressInit(&bs, 0, 0) != BZ_OK)
+		return oom();
+	if (seek_to(x->f, x->heap + f->offset) != 0)
+		rc = refuse("cannot read", f->path);
+	while (rc == 0 && left > 0 && br != BZ_STREAM_END) {
+		take = left > CHUNK ? CHUNK : (size_t)left;
+		if (fread(in, 1, take, x->f) != take) {
+			rc = refuse("cannot read", f->path);
+			break;
+		}
+		left -= take;
+		bs.next_in = (char *)in;
+		bs.avail_in = (unsigned int)take;
+		do {
+			bs.next_out = (char *)o;
+			bs.avail_out = CHUNK;
+			br = BZ2_bzDecompress(&bs);
+			if (br == BZ_MEM_ERROR)
+				rc = oom();
+			else if (br != BZ_OK && br != BZ_STREAM_END)
+				rc = refuse("corrupt data in archive", f->path);
+			else
+				rc = emit(sink, ctx, f, s, o, CHUNK - bs.avail_out, total);
+		} while (rc == 0 && br == BZ_OK && (bs.avail_in > 0 || bs.avail_out == 0));
+	}
+	if (rc == 0 && (br != BZ_STREAM_END || bs.avail_in > 0 || left > 0))
+		rc = refuse("corrupt data in archive", f->path);
+	BZ2_bzDecompressEnd(&bs);
+	return rc;
+}
+
 int
 fp_xar_extract(struct fp_xar *x, size_t i, fp_xar_sink sink, void *ctx)
 {
@@ -1098,6 +1143,11 @@ fp_xar_extract(struct fp_xar *x, size_t i, fp_xar_sink sink, void *ctx)
 	fp_sha1_init(&s);
 	if (!f->has_data)
 		goto check;
+	if (f->enc == FP_ENC_BZIP2) {
+		if ((rc = extract_bzip2(x, f, sink, ctx, &s, &total)) != 0)
+			return rc;
+		goto check;
+	}
 	memset(&zs, 0, sizeof zs);
 	if (f->enc == FP_ENC_ZLIB && inflateInit2(&zs, MAX_WBITS + 32) != Z_OK)
 		return oom();

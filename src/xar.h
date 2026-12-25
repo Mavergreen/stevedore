@@ -9,6 +9,7 @@
 
 #define FP_ENC_NONE 0
 #define FP_ENC_ZLIB 1
+#define FP_ENC_BZIP2 2
 
 #define FP_XAR_FILE 0
 #define FP_XAR_DIR 1

@@ -222,7 +222,7 @@ bad_scripts 0120755 link /etc scripts-symlink "stevedore: symlink in cpio archiv
 printf 'not gzip\n' > "$T/plain"
 "$SD" xar --mtime "$MT" --out "$T/plain-scripts.xar" none x.pkg/Scripts "$T/plain" || fail "could not write an archive with a plain Scripts"
 rc=0; "$SD" expand "$T/plain-scripts.xar" "$T/out.plain" 2> "$T/err" || rc=$?
-[ "$rc" -eq 2 ] && [ "$(cat "$T/err")" = "stevedore: not a gzipped cpio archive: x.pkg/Scripts" ] || fail "a plain Scripts exited $rc with: $(cat "$T/err")"
+[ "$rc" -eq 2 ] && [ "$(cat "$T/err")" = "stevedore: not a gzip or bzip2 cpio archive: x.pkg/Scripts" ] || fail "a plain Scripts exited $rc with: $(cat "$T/err")"
 [ ! -e "$T/out.plain" ] || fail "a refused plain Scripts left $T/out.plain"
 
 mkdir "$T/exists"

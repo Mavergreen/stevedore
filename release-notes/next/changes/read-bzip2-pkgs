@@ -1,0 +1,1 @@
+Stevedore now expands Apple's bzip2-encoded update packages, and stevedore decompress unpacks their bzip2 Payloads.
