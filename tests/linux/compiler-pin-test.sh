@@ -65,4 +65,30 @@ PATH="$T/shim:$PATH" SHIPYARD_SCRIPTS="$T/shared" MAVERGREEN_RELEASES="file://$T
   TEST_ARCHIVE="$asset" TEST_SHA="$sha" sh "$T/repo/build/fetch-clang22.sh" > "$T/global.out"
 [ "$(cat "$T/global.out")" = "$T/pinned/1.2.3/linux" ]
 [ "$(cat "$T/global/bin/clang")" = 'compiler B' ]
+
+# spec: Shipyard tests/clang22-links-test.sh -- only the selected sibling target is valid.
+group="$T/archive/opt/mavergreen"
+mkdir -p "$group/llvm22/x86_64-unknown-linux-gnu/bin"
+tool="$group/llvm22/x86_64-unknown-linux-gnu/bin/FileCheck"
+cp "$group/clang22/bin/clang" "$tool"
+link="$group/clang22/bin/FileCheck"
+ln -s ../../llvm22/x86_64-unknown-linux-gnu/bin/FileCheck "$link"
+COPYFILE_DISABLE=1 tar -czf "$asset" -C "$T/archive" opt/mavergreen/clang22
+cp "$ROOT/build/check-compiler.py" "$T/repo/build/"
+sha="$(shasum -a 256 "$asset" | awk '{print $1}')"
+echo "$sha" > "$T/repo/components/clang22/sha256"
+echo "$sha tag=1.2.3 split" > "$group/clang22/.mavergreen-archive-sha256"
+printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$group/clang22" > "$T/shared/fetch_clang22.sh"
+split_check() {
+  PATH="$T/shim:$PATH" SHIPYARD_SCRIPTS="$T/shared" MAVERGREEN_RELEASES="file://$T/releases" \
+    MAVERGREEN_TAR_CACHE="$T/split-cache" MAVERICKS_BUILD_ROOT="$T/build" SHIPYARD_FETCH_BACKOFF=0 \
+    sh "$T/repo/build/fetch-clang22.sh"
+}
+split_check
+echo changed > "$group/clang22/bin/clang"
+if split_check 2>/dev/null; then echo "FAIL changed split compiler"; exit 1; fi
+cp "$tool" "$group/clang22/bin/clang"
+mv "$tool" "$T/other"
+ln -s "$T/other" "$tool"
+if split_check 2>/dev/null; then echo "FAIL link outside LLVM"; exit 1; fi
 echo 'compiler-pin-test: ok'

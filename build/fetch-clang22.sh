@@ -30,6 +30,10 @@ if [ "$(uname -s)" = Linux ]; then
   stamp="$(sed -n 1p "$CL/.mavergreen-archive-sha256" 2>/dev/null || :)"
   [ "${stamp%% *}" = "$sha" ] \
     || { echo "fetch-clang22: selected compiler is not from the committed archive" >&2; exit 1; }
-  python3 "$SHIPYARD_SCRIPTS/product-tar.py" "$cache/$asset" clang22 "$stamp" "$CL" >&2
+  case "$stamp" in
+    "$sha tag=$V split")
+      python3 -I "$SELF/check-compiler.py" "$SHIPYARD_SCRIPTS/product-tar.py" "$cache/$asset" "$CL" >&2 ;;
+    *) python3 "$SHIPYARD_SCRIPTS/product-tar.py" "$cache/$asset" clang22 "$stamp" "$CL" >&2 ;;
+  esac
 fi
 printf '%s\n' "$CL"
